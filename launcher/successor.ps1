@@ -108,6 +108,20 @@ function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$Wo
     return 0
 }
 
+# The folder of the fork's launcher: the program that started this build (MclaLauncher.exe is its parent or grandparent), so that LARecomp's setup knows the launcher and its shortcuts wherever
+# the launcher is installed. Empty when this build was not started by the launcher (by hand, a clone built from a terminal): the setup then looks in the usual places.
+function Get-ForkLauncherFolder {
+    try {
+        $current = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop
+        for ($level = 0; $level -lt 4 -and $current; $level++) {
+            $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($current.ParentProcessId)" -ErrorAction Stop
+            if ($parent -and $parent.Name -eq "MclaLauncher.exe" -and $parent.ExecutablePath) { return (Split-Path -Parent $parent.ExecutablePath) }
+            $current = $parent
+        }
+    } catch { }
+    return ""
+}
+
 # The hand-over. Returns the outcome: none (not configured), already (offered for this commit), offered (LARecomp's setup was started), refused (not the pinned file: not run),
 # failed (could not be fetched or started). Never throws; every outcome has its line, in plain words, for the build's log.
 function Invoke-SuccessorHandOver {
@@ -116,7 +130,8 @@ function Invoke-SuccessorHandOver {
         [string]$Source = $env:MCLA_SUCCESSOR_SOURCE,
         [switch]$Force,                 # offer again even when this commit was offered
         [switch]$NoStart,               # fetch and check only
-        [string[]]$SetupArguments = @() # more arguments for LARecomp's setup (the tests and the rehearsal: --headless --yes ...)
+        [string[]]$SetupArguments = @(), # more arguments for LARecomp's setup (the tests and the rehearsal: --headless --yes ...)
+        [string]$LauncherFolder = ""     # the folder of the fork's launcher, when the caller knows it (else the parent process that started this build says)
     )
     $outcome = { param($status, $message, $where = "") [pscustomobject]@{ Status = $status; Message = $message; Path = $where } }
     try {
@@ -152,7 +167,10 @@ function Invoke-SuccessorHandOver {
         if ($NoStart) { return (& $outcome "offered" "fetched" $file) }
 
         $installRoot = Split-Path -Parent (Resolve-Path -LiteralPath $Repo).Path
-        $pidStarted = Start-SuccessorDetached $file (@("--migrate-from-fork", $installRoot) + $SetupArguments) (Split-Path -Parent $file)
+        if (-not $LauncherFolder) { $LauncherFolder = Get-ForkLauncherFolder }
+        $handOver = @("--migrate-from-fork", $installRoot)
+        if ($LauncherFolder) { $handOver += @("--launcher-folder", $LauncherFolder) }
+        $pidStarted = Start-SuccessorDetached $file ($handOver + $SetupArguments) (Split-Path -Parent $file)
         if ($pidStarted -le 0) {
             $message = "Windows would not open the setup of $($config.Name). It is here: $file . Nothing was changed: this version keeps working."
             Write-Host $message
