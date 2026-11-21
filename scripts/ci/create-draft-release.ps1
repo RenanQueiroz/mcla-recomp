@@ -36,6 +36,12 @@ $names = @("MCLA-Setup.exe", "MCLA-Launcher-$Tag-win-x64.zip") +
          @(Get-ChildItem -LiteralPath $Folder -File -Filter "rexglue-sdk-*.zip" | ForEach-Object { $_.Name }) +
          @(Get-ChildItem -LiteralPath $Folder -File -Filter "rexglue-sdk-source-*.tar.xz" | ForEach-Object { $_.Name }) +
          @("release.json", "NOTICES.txt", "SHA256SUMS")
+# The bridge release (launcher/successor.json "enabled": true) also holds the successor's setup, which release.json names as the installer.
+$successorConfig = Join-Path $PSScriptRoot "..\..\launcher\successor.json"
+if (Test-Path -LiteralPath $successorConfig) {
+    $successor = Get-Content -LiteralPath $successorConfig -Raw | ConvertFrom-Json
+    if ($successor.enabled) { $names += [string]$successor.setup.asset }
+}
 $files = @($names | ForEach-Object { Join-Path $Folder $_ })
 foreach ($f in $files) { if (-not (Test-Path -LiteralPath $f)) { throw "missing asset: $f" } }
 $notes = Join-Path $Folder "release-notes.md"

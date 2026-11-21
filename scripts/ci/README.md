@@ -191,6 +191,16 @@ Ninja, Git, the .NET SDK, `gh`). To change a pin: take the new file's SHA-256 fr
 change `tools.json` and, for llvm-mingw and Clang, the same pins in `scripts/make_pc.ps1`
 (`check_pins.py` fails if they differ); `.github/dependabot.yml` proposes new action versions monthly.
 
+## The bridge release (the last release of this project: the game goes on as LARecomp)
+
+Not part of any normal release: `launcher/successor.json` says `"enabled": false` everywhere except in the bridge commit. In that one release **`release.json`'s `installer` is LARecomp's setup** instead of `MCLA-Setup.exe` (which stays an asset, listed as `forkInstaller`), and a `successor` block says what
+comes over (the saved game, the achievements, the game's language). The fork's launcher updates itself by downloading the `installer` asset, checking its SHA-256 and size and running it with `--update --wait-pid <pid> --dir <the launcher's folder>`, so **no fork launcher that has ever been published has to change**; LARecomp's setup understands those arguments, asks once, brings
+the three things over and leaves this version installed (it is only read). "Update and rebuild" reaches it too: at the end of a build that worked, `launcher/build-game.ps1` calls `launcher/successor.ps1`, which checks the file against the pins in `successor.json` and opens LARecomp's setup in a window of its own, once per commit.
+
+To make it: set `enabled` to `true` in `launcher/successor.json` with the SHA-256 and size of LARecomp's launcher exe (the pin: nothing else is ever run), its tag, and the addresses it is downloaded from (each exactly `https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`; the fork's own release first), commit that, and run `release.yml` as usual:
+`fetch-successor.py` downloads the file in the `assemble` job and checks the pins, `assemble-release.py --successor-setup <file>` refuses anything that is not that file, and `create-draft-release.ps1` uploads it. Nothing else of the release changes. `check-successor.ps1` (and `test_successor.py`) test the hook and these scripts on scratch folders, with no download.
+A player who wants to open the hand-over again from a terminal: `. .\launcher\successor.ps1; Invoke-SuccessorHandOver -Repo . -Force`. `MCLA_NO_SUCCESSOR=1` turns the hook off; `MCLA_SUCCESSOR_SOURCE=<folder>` takes the file from a folder.
+
 ## Notes
 
 - **Not bit-for-bit reproducible.** Two runs on the same commit differ in the PE timestamps and the
@@ -213,6 +223,7 @@ change `tools.json` and, for llvm-mingw and Clang, the same pins in `scripts/mak
 | `make-source-archive.py`, `make-sdk-bundle.py`, `cilib.py` | the source archive and the SDK bundle zip |
 | `verify-bundle.ps1`, `linktest/` | the look at the unpacked bundle |
 | `assemble-release.py`, `verify_tools.py`, `create-draft-release.ps1` | `release.json` and the rest, and the draft |
+| `fetch-successor.py`, `check-successor.ps1`, `test_successor.py` | the bridge release: LARecomp's setup fetched and checked against `launcher/successor.json`; the hand-over hook and these scripts on scratch folders |
 | `check-update.ps1` | the update path: the previous release's install updated to the candidate the way the launcher does, and built (checklist step 4) |
 | `smoke-release-dlls.ps1` | the in-game check of a draft's FidelityFX DLLs (checklist step 5) |
 | `make-game-files.py`, `game-files.json` | the fingerprints of the game's files (`release.json.game`) |

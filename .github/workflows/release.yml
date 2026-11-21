@@ -426,10 +426,15 @@ jobs:
           $ErrorActionPreference = "Stop"
           $files = "$env:RUNNER_TEMP\files"
           $source = (Get-ChildItem $files -Filter "rexglue-sdk-source-*.tar.xz").Name
+          # The bridge release only (launcher/successor.json "enabled": true): the successor's setup, downloaded and checked against the pins in that file; nothing otherwise.
+          $successor = python -I scripts\ci\fetch-successor.py --into $files
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $bridge = @()
+          if ($successor) { $bridge = @("--successor-setup", "$successor") }
           python -I scripts\ci\assemble-release.py --tag $env:TAG --commit $env:COMMIT --repository $env:REPOSITORY `
               --assets $files --launcher-zip "MCLA-Launcher-$env:TAG-win-x64.zip" --installer MCLA-Setup.exe --sdk-bundle-zip $env:BUNDLE_NAME `
               --sdk-source-archive $source --expect-bundle-sha256 $env:BUNDLE_SHA256 `
-              --launcher-notices "$env:RUNNER_TEMP\launcher-notices" --out $files --run-url $env:RUN_URL
+              --launcher-notices "$env:RUNNER_TEMP\launcher-notices" --out $files --run-url $env:RUN_URL @bridge
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-ChildItem $files | ForEach-Object { "{0,-64} {1,14:N0}" -f $_.Name, $_.Length }
 

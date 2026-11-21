@@ -1,6 +1,8 @@
 r"""Small helpers the release scripts share (imported; run nothing)."""
 import hashlib
+import json
 import pathlib
+import re
 import sys
 
 
@@ -84,3 +86,76 @@ def import_sibling(name):
     if here not in sys.path:
         sys.path.insert(0, here)
     return __import__(name)
+
+
+# --- the bridge release: the hand-over to LARecomp (launcher/successor.json, launcher/successor.ps1) -------------------------------------------------------------------------
+
+SUCCESSOR_URL = re.compile(r"https://github\.com/[A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9._-]{1,100}/releases/download/[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[A-Za-z0-9][A-Za-z0-9._-]{0,100}")
+SUCCESSOR_MAX_BYTES = 300 * 1024 * 1024
+
+
+def read_successor(path):
+    """The checked contents of launcher/successor.json, or None when the file is absent or says "enabled": false. Raises ValueError with a plain message when it is not usable.
+    The same rules as launcher/successor.ps1's Read-SuccessorConfig (the hook that runs on the player's PC)."""
+    p = pathlib.Path(path)
+    if not p.is_file():
+        return None
+    data = json.loads(p.read_text(encoding="utf-8-sig"))
+    if data.get("format") != 1:
+        raise ValueError(f"successor.json has format {data.get('format')}, not 1")
+    if not data.get("enabled"):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}", str(data.get("name", ""))):
+        raise ValueError("successor.json: the name is not plain")
+    setup = data.get("setup") or {}
+    asset = str(setup.get("asset", ""))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.exe", asset):
+        raise ValueError("successor.json: setup.asset is not a plain exe file name")
+    sha = str(setup.get("sha256", "")).lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise ValueError("successor.json: setup.sha256 is not 64 hex digits")
+    size = setup.get("size")
+    if not isinstance(size, int) or size <= 0 or size > SUCCESSOR_MAX_BYTES:
+        raise ValueError("successor.json: setup.size is not the size of a program")
+    urls = setup.get("urls") or []
+    if not urls:
+        raise ValueError("successor.json: setup.urls is empty")
+    for url in urls:
+        if not SUCCESSOR_URL.fullmatch(url):
+            raise ValueError(f"successor.json: {url} is not an https://github.com/<owner>/<repo>/releases/download/<tag>/<asset> address")
+        if not url.endswith("/" + asset):
+            raise ValueError(f"successor.json: {url} does not name {asset}")
+    return {"name": data["name"], "page": str(data.get("page", "")), "asset": asset, "sha256": sha, "size": size, "urls": list(urls), "tag": str(setup.get("tag", ""))}
+
+
+def successor_entries(config, setup_file, fork_installer, fork_repository, fork_tag):
+    """What release.json says about the bridge: ("installer", "successor"). The old fork launchers read "installer" to update themselves (SelfUpdate.HandOver: download that asset,
+    check its SHA-256 and size, run it with --update --wait-pid <pid> --dir <folder>); in the bridge release it is LARecomp's setup, which understands those arguments. The fork's own
+    MCLA-Setup.exe stays in the release as "forkInstaller". The file must be exactly the pinned one."""
+    f = pathlib.Path(setup_file)
+    if f.name != config["asset"]:
+        raise ValueError(f"the successor's setup is named {f.name}, successor.json says {config['asset']}")
+    size = f.stat().st_size
+    sha = sha256_file(f)
+    if size != config["size"] or sha != config["sha256"]:
+        raise ValueError(f"{f.name} is {sha} ({size} bytes), not the pinned {config['sha256']} ({config['size']} bytes)")
+    installer = {
+        "asset": f.name,
+        "sha256": sha,
+        "size": size,
+        "version": config["tag"],
+        "successor": True,
+        "usage": (f"In the bridge release this is {config['name']}'s setup, not MCLA-Setup.exe. A fork launcher that updates itself downloads it, checks its SHA-256 and runs it with: "
+                  "--update --wait-pid <the launcher's process id> --dir <the launcher's folder>, or --import-pointer <install.json>. It then brings the save, the achievements and the language "
+                  "over and leaves this version installed (it is only read)."),
+        "unsigned": True,
+    }
+    successor = {
+        "name": config["name"],
+        "page": config["page"],
+        "tag": config["tag"],
+        "setup": {"asset": f.name, "sha256": sha, "size": size, "urls": config["urls"] + [f"https://github.com/{fork_repository}/releases/download/{fork_tag}/{f.name}"]},
+        "carries": ["the saved game", "the achievements (merged, the earlier unlock time wins)", "the game's language"],
+        "keeps": "this version stays installed and works until it is removed from the new launcher's page",
+    }
+    return installer, successor

@@ -231,6 +231,13 @@ try {
     # The launcher compares this with HEAD to tell a finished build from one
     # that failed or was interrupted after an update.
     Invoke-Git -C $repo rev-parse HEAD | Set-Content -LiteralPath $builtCommitFile -Encoding ASCII
+
+    # The bridge release (launcher\successor.json, off in every other release): the build that brought this version worked, and now LARecomp's setup is opened, once.
+    # It never changes this version and never fails the build; see launcher\successor.ps1.
+    if (Test-Path -LiteralPath "$PSScriptRoot\successor.ps1") {
+        . "$PSScriptRoot\successor.ps1"
+        Invoke-SuccessorHandOver -Repo $repo | Out-Null
+    }
     exit 0
 } catch {
     Write-Host ""

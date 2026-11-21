@@ -2,7 +2,7 @@ r"""Writes the files of a draft release that are not built, from the built ones:
 
   python assemble-release.py --tag TAG --commit SHA --repository OWNER/NAME --assets <folder>
          --launcher-zip <zip> --installer <MCLA-Setup.exe> --sdk-bundle-zip <zip> --sdk-source-archive <tar.xz>
-         --launcher-notices <folder> --expect-bundle-sha256 <hash> --out <folder> [--run-url URL]
+         --launcher-notices <folder> --expect-bundle-sha256 <hash> --out <folder> [--run-url URL] [--successor-setup <file in --assets>]
 
   release.json     the one file the wizard reads: what the release holds, with the SHA-256 and size
                    of each asset, the SDK bundle's commit/patches/toolchain, the tools to download
@@ -11,6 +11,9 @@ r"""Writes the files of a draft release that are not built, from the built ones:
                    SHA-256 and size, and what its payload header says (version, tag, commit, the launcher's files).
                    "commit" is the commit the release was built from: the tag, once it exists, has to
                    point at it (the wizard checks that).
+                   The BRIDGE release (--successor-setup, launcher/successor.json "enabled": true) is the last release of the fork: "installer" is then LARecomp's setup (the file
+                   launcher/successor.json pins by SHA-256 and size; the older launchers update themselves by running that asset with --update --dir <folder>, and it understands
+                   it), "forkInstaller" is MCLA-Setup.exe, and "successor" says what comes over (the save, the achievements, the language). See scripts/ci/README.md "The bridge release".
   NOTICES.txt      the licences and notices of what the release's assets hold
   SHA256SUMS       the SHA-256 of every asset (MCLA-Setup.exe, the three archives, release.json, NOTICES.txt)
   release-notes.md the text of the draft release
@@ -45,6 +48,7 @@ ap.add_argument("--launcher-notices", required=True)
 ap.add_argument("--expect-bundle-sha256", required=True)
 ap.add_argument("--out", required=True)
 ap.add_argument("--run-url", default="")
+ap.add_argument("--successor-setup", default="", help="the file name, in --assets, of the successor's setup (the bridge release)")
 a = ap.parse_args()
 
 repo = pathlib.Path(__file__).resolve().parents[2]
@@ -58,6 +62,19 @@ source_archive = assets / a.sdk_source_archive
 for f in (launcher_zip, installer_exe, bundle_zip, source_archive):
     if not f.is_file():
         sys.exit(f"assemble-release: {f} is not there")
+successor_config = None
+successor_file = None
+try:
+    successor_config = cilib.read_successor(repo / "launcher" / "successor.json")
+except ValueError as e:
+    sys.exit(f"assemble-release: {e}")
+if bool(successor_config) != bool(a.successor_setup):
+    sys.exit("assemble-release: --successor-setup and launcher/successor.json (\"enabled\": true) go together: "
+             + ("the file asks for the bridge release but no setup was given" if successor_config else "a setup was given but successor.json is off"))
+if successor_config:
+    successor_file = assets / a.successor_setup
+    if not successor_file.is_file():
+        sys.exit(f"assemble-release: {successor_file} is not there")
 if not re.fullmatch(r"[0-9a-f]{40}", a.commit):
     sys.exit("assemble-release: --commit is not a full commit hash")
 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", a.tag):
@@ -203,6 +220,16 @@ release = {
     "shaderPack": shader_pack,
 }
 
+# --- the bridge release: LARecomp's setup is the "installer" the older fork launchers run to update themselves
+if successor_config:
+    try:
+        successor_installer, successor_block = cilib.successor_entries(successor_config, successor_file, release["installer"], a.repository, a.tag)
+    except ValueError as e:
+        sys.exit(f"assemble-release: {e}")
+    release["forkInstaller"] = release["installer"]
+    release["installer"] = successor_installer
+    release["successor"] = successor_block
+
 # --- notices
 notices = [
     "Licences and notices of the Midnight Club: Los Angeles (static recompilation) release " + a.tag,
@@ -237,6 +264,8 @@ notices += ["=" * 78, "Code ported from other projects into the fork (THIRD-PART
 # --- release.json, then the sums
 (out / "release.json").write_text(json.dumps(release, indent=2) + "\n", encoding="utf-8", newline="\n")
 files = [installer_exe, launcher_zip, bundle_zip, source_archive, out / "release.json", out / "NOTICES.txt"]
+if successor_file:
+    files.insert(1, successor_file)
 (out / "SHA256SUMS").write_text("".join(f"{cilib.sha256_file(f)} *{f.name}\n" for f in files), encoding="ascii", newline="\n")
 
 
@@ -245,13 +274,23 @@ def mb(n):
     return f"{n / 1e6:.1f} MB"
 
 
+fork_installer = release.get("forkInstaller") or release["installer"]
+bridge_row = ""
+bridge_note = ""
+if successor_file:
+    bridge_row = f"| `{successor_file.name}` | {mb(release['installer']['size'])} | `{release['installer']['sha256']}` |\n"
+    bridge_note = (f"**The bridge release.** This is the last release of this project: the game goes on as {successor_config['name']}. `{successor_file.name}` is {successor_config['name']}'s setup "
+                   "(SHA-256 above, the one `launcher/successor.json` pins), the file the older launchers run when they update themselves: it asks once, then brings the save, the achievements "
+                   "(merged) and the language over and leaves this version installed. Nothing else of the settings comes over: it starts from its own defaults.\n\n")
+
+
 body = f"""<!-- mcla-release-draft -->
 Release `{a.tag}`, built from commit `{a.commit}`{(' by ' + a.run_url) if a.run_url else ''}.
 
 | Asset | Size | SHA-256 |
 |---|---|---|
-| `MCLA-Setup.exe` | {mb(release['installer']['size'])} | `{release['installer']['sha256']}` |
-| `{launcher_zip.name}` | {mb(release['launcher']['size'])} | `{release['launcher']['sha256']}` |
+| `MCLA-Setup.exe` | {mb(fork_installer['size'])} | `{fork_installer['sha256']}` |
+{bridge_row}| `{launcher_zip.name}` | {mb(release['launcher']['size'])} | `{release['launcher']['sha256']}` |
 | `{bundle_zip.name}` | {mb(release['sdkBundle']['size'])} | `{release['sdkBundle']['sha256']}` |
 | `{source_archive.name}` | {mb(release['sdkSource']['size'])} | `{release['sdkSource']['sha256']}` |
 | `release.json` | {(out / 'release.json').stat().st_size / 1e3:.1f} KB | `{cilib.sha256_file(out / 'release.json')}` |
@@ -267,8 +306,8 @@ Release `{a.tag}`, built from commit `{a.commit}`{(' by ' + a.run_url) if a.run_
 - `game` in `release.json` holds the fingerprints of the supported game (names, sizes and SHA-256 of its files: no content) for the launcher's setup wizard.
 - No game data is in any asset. The game is built on the player's PC, from their own disc.
 
-When publishing: leave the Target as it is (`{a.commit[:8]}`), so that the tag is made on the commit this was built from. The tag must point at `{a.commit}`, which `release.json` names; the launcher's installer checks that.
+{bridge_note}When publishing: leave the Target as it is (`{a.commit[:8]}`), so that the tag is made on the commit this was built from. The tag must point at `{a.commit}`, which `release.json` names; the launcher's installer checks that.
 """
 (out / "release-notes.md").write_text(body, encoding="utf-8", newline="\n")
 print(f"assemble-release: release.json, NOTICES.txt, SHA256SUMS, release-notes.md in {out}")
-print(json.dumps({k: release[k] for k in ("tag", "commit", "installer")} | {"game files": len(release["game"]["files"])}, indent=2))
+print(json.dumps({k: release[k] for k in ("tag", "commit", "installer") + (("successor",) if successor_file else ())} | {"game files": len(release["game"]["files"])}, indent=2))

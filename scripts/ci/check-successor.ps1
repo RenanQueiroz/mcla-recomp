@@ -1,0 +1,113 @@
+# The bridge release's hand-over (launcher\successor.ps1) and its release files (cilib.read_successor, successor_entries, fetch-successor.py), on scratch folders: nothing is downloaded
+# (a folder stands in for the web, as MCLA_RELEASE_SOURCE does for the launcher), nothing outside the scratch folder is written, and the "setup" it runs is a copy of a harmless Windows
+# program. No game, no build.
+#
+#   powershell -NoProfile -File scripts\ci\check-successor.ps1 [-Root <empty scratch folder>] [-Keep]
+#
+# One "PASS <what>" or "FAIL <what> - why" line per check; exit code 0 only when all passed.
+param([string]$Root = "", [switch]$Keep)
+
+$ErrorActionPreference = "Continue"
+$here = Split-Path -Parent $PSCommandPath
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $here "..\.."))
+if (-not $Root) { $Root = Join-Path ([IO.Path]::GetTempPath()) ("mcla-successor-check-" + [guid]::NewGuid().ToString("N").Substring(0, 8)) }
+$Root = [IO.Path]::GetFullPath($Root)
+if ((Test-Path -LiteralPath $Root) -and @(Get-ChildItem -LiteralPath $Root -Force).Count -gt 0) { Write-Host "FAIL -Root $Root is not empty"; exit 1 }
+New-Item -ItemType Directory -Force -Path $Root | Out-Null
+$script:failed = 0
+function Check([string]$What, [bool]$Ok, [string]$Why = "") {
+    if ($Ok) { Write-Host "PASS $What" } else { Write-Host "FAIL $What - $Why"; $script:failed++ }
+}
+
+. (Join-Path $repoRoot "launcher\successor.ps1")
+$env:MCLA_SUCCESSOR_SOURCE = ""
+$env:MCLA_NO_SUCCESSOR = ""
+
+# A scratch checkout (a git repository with one commit, so that "this commit was offered" has a commit), a folder that stands in for the web, and the stand-in setup.
+$repo = Join-Path $Root "install\mcla-recomp"
+$web = Join-Path $Root "web"
+New-Item -ItemType Directory -Force -Path "$repo\launcher", "$repo\out", $web | Out-Null
+& git.exe -C $repo init -q 2>$null
+& git.exe -C $repo -c user.name=check -c user.email=check@localhost commit -q --allow-empty -m "scratch" 2>$null
+$setupSource = Join-Path $env:SystemRoot "System32\hostname.exe"
+Copy-Item -LiteralPath $setupSource -Destination "$web\LARecompLauncher.exe"
+$sha = (Get-FileHash -LiteralPath "$web\LARecompLauncher.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+$size = (Get-Item -LiteralPath "$web\LARecompLauncher.exe").Length
+$goodUrl = "https://github.com/someone/larecomp/releases/download/v0.1.0/LARecompLauncher.exe"
+
+function Write-Config($Enabled = $true, $Pin = $sha, $Bytes = $size, $Urls = @($goodUrl), $Asset = "LARecompLauncher.exe") {
+    @{ format = 1; enabled = $Enabled; name = "LARecomp"; page = "https://github.com/someone/larecomp/releases/tag/v0.1.0";
+       setup = @{ asset = $Asset; tag = "v0.1.0"; sha256 = $Pin; size = $Bytes; urls = $Urls } } |
+        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$repo\launcher\successor.json" -Encoding UTF8
+}
+function Left-Behind { @(Get-ChildItem -LiteralPath "$repo\out\successor" -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "LARecompLauncher.exe" }) }
+
+# 1. Not configured: nothing happens.
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "no successor.json: nothing happens" ($r.Status -eq "none" -and -not (Test-Path "$repo\out\successor"))
+Write-Config -Enabled $false
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "enabled false: nothing happens" ($r.Status -eq "none")
+Write-Config
+$env:MCLA_NO_SUCCESSOR = "1"
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "MCLA_NO_SUCCESSOR=1 turns it off" ($r.Status -eq "none")
+$env:MCLA_NO_SUCCESSOR = ""
+
+# 2. Fetched and checked, not started.
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web -NoStart
+Check "the pinned file is fetched and checked" ($r.Status -eq "offered" -and $r.Path -and (Get-FileHash -LiteralPath $r.Path -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha) $r.Message
+Check "-NoStart remembers nothing" (-not (Test-Path "$repo\out\successor-offered.json"))
+
+# 3. Started detached, once per commit.
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "the setup is started (outside this process's job)" ($r.Status -eq "offered" -and (Test-Path "$repo\out\successor-offered.json")) $r.Message
+$marker = Get-Content -LiteralPath "$repo\out\successor-offered.json" -Raw | ConvertFrom-Json
+$head = (& git.exe -C $repo rev-parse HEAD)
+Check "the offer is remembered for this commit and this file" ($marker.commit -eq $head -and $marker.sha256 -eq $sha -and $marker.processId -gt 0)
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "a later rebuild does not open it again" ($r.Status -eq "already")
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web -Force
+Check "-Force offers again" ($r.Status -eq "offered")
+Remove-Item -LiteralPath "$repo\out\successor-offered.json", "$repo\out\successor" -Recurse -Force
+
+# 4. What is refused: another file, another size, another address. Nothing is run, nothing is left behind, the words say nothing was changed.
+Write-Config -Pin ("0" * 64)
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "a file with another SHA-256 is refused" ($r.Status -eq "refused" -and $r.Message -like "*Nothing was changed*" -and -not (Test-Path "$repo\out\successor\LARecompLauncher.exe") -and (Left-Behind).Count -eq 0) $r.Message
+Check "and nothing is remembered" (-not (Test-Path "$repo\out\successor-offered.json"))
+Write-Config -Bytes ($size + 1)
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "a file of another size is refused" ($r.Status -eq "refused" -and (Left-Behind).Count -eq 0) $r.Message
+Write-Config -Urls @("http://github.com/someone/larecomp/releases/download/v0.1.0/LARecompLauncher.exe")
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "an http address is refused before anything is fetched" ($r.Status -eq "failed" -and $r.Message -like "*successor.json*") $r.Message
+Write-Config -Urls @("https://example.com/someone/larecomp/releases/download/v0.1.0/LARecompLauncher.exe")
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "an address on another host is refused" ($r.Status -eq "failed" -and $r.Message -like "*successor.json*") $r.Message
+Write-Config -Urls @("https://github.com/someone/larecomp/releases/download/v0.1.0/Other.exe")
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "an address that names another file is refused" ($r.Status -eq "failed") $r.Message
+Write-Config -Asset "..\evil.exe"
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "an asset name with a path in it is refused" ($r.Status -eq "failed") $r.Message
+Write-Config
+Remove-Item -LiteralPath "$web\LARecompLauncher.exe" -Force
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "a source without the file is a failure in plain words, not an exception" ($r.Status -eq "failed" -and $r.Message -like "*Nothing was changed*") $r.Message
+Set-Content -LiteralPath "$repo\launcher\successor.json" -Value "{ not json" -Encoding UTF8
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web
+Check "a damaged successor.json never throws" ($r.Status -eq "failed" -and $r.Message -like "*this version keeps working*") $r.Message
+
+# 5. The python side: the same file read by the release scripts.
+$py = Join-Path $here "test_successor.py"
+& python.exe -I $py
+Check "test_successor.py (read_successor, successor_entries, fetch-successor)" ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+
+# 6. The real file in the repository is off or valid.
+try { $real = & python.exe -I -c "import sys; sys.path.insert(0, r'$here'); import cilib; print(bool(cilib.read_successor(r'$repoRoot\launcher\successor.json')))" 2>&1; Check "launcher\successor.json in the repository reads ($real)" ($LASTEXITCODE -eq 0) "$real" } catch { Check "launcher\successor.json reads" $false $_.Exception.Message }
+
+if (-not $Keep) { Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue }
+Write-Host ""
+if ($script:failed -eq 0) { Write-Host "check-successor: all passed" } else { Write-Host "check-successor: $($script:failed) failed" }
+exit $(if ($script:failed -eq 0) { 0 } else { 1 })
