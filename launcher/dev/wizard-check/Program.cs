@@ -42,8 +42,8 @@
 //   app-control <scratch>     (Checks5.cs) what is said when Windows blocks mcla.exe (Smart App Control, error 4551 or 1260), the exceptions that are not that
 //   paths <scratch>           (Checks6.cs) where the launcher decides it is (Paths.Locate): an exe in a folder directly under a drive root or in the root (issue 81),
 //                             a checkout, an install, a share, a path that makes the detection throw
-//   powershell <scratch>      (Checks7.cs) Windows PowerShell started by its full path (issue 83): absolute and present on this PC, the bare-name fallback with an
-//                             injected system folder, a start with the PATH lacking its folder (old way fails, new way works, BuildRun runs a script)
+//   powershell <scratch>      (Checks7.cs) PowerShell search order, missing-host message, and BuildRun with an empty PATH
+//                             add --no-windows-powershell --powershell7=<exe> to run the real start with PowerShell 7
 //   git-config <scratch> [--no-network]   (Checks8.cs) the launcher's git reads none of the PC's git settings (issues 32, 71): with a broken system, user and XDG
 //                             config and a GIT_SSL_CAINFO in the environment, through Proc.RunAsync and ChildProcess.RunAsync no system or global entry is read and
 //                             git ls-remote of the fork works (the one network call; --no-network leaves it out)

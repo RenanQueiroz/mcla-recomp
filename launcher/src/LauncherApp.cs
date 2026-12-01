@@ -226,6 +226,7 @@ sealed class LauncherApp : Component
             UpdateSession session;
             try
             {
+                PowerShellHost.Require();
                 session = await Task.Run(() => UpdateEngine.PrepareAsync(new InstallLayout(Paths.InstallRoot!), target, line => Debug.WriteLine($"update: {line}"),
                                                                          new Progress<string>(text => setUpdating(text + "…")), cts.Token));
             }
@@ -284,11 +285,11 @@ sealed class LauncherApp : Component
                     if (line.StartsWith("==> ")) setStep(line[4..]);
                 }, options);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            catch (Exception ex) when (ex is SetupException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 session?.Dispose();
                 plainLock?.Dispose();
-                setNotice($"Couldn't start the build: {ex.Message}");
+                setNotice(ex is SetupException setup ? setup.Plain : $"Couldn't start the build: {ex.Message}");
                 return;
             }
             buildRef.Current = run;
@@ -462,18 +463,29 @@ sealed class LauncherApp : Component
         // (such as installing a missing tool) needs a real console.
         void BuildInTerminal()
         {
-            // Windows PowerShell by its full path: some PCs' PATH lacks its folder (fork issue 83).
-            var psi = new ProcessStartInfo(WindowsPowerShell.Locate(out var powerShellNote)) { UseShellExecute = false, WorkingDirectory = Paths.LauncherDir };
-            foreach (var arg in new[] { "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Paths.BuildScript })
-                psi.ArgumentList.Add(arg);
-            Paths.Prepare(psi);
             try
             {
-                Process.Start(psi);
+                StartPowerShell(["-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Paths.BuildScript]);
             }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            catch (SetupException ex)
             {
-                setNotice($"Couldn't start the build in a terminal: {ex.Message}" + (powerShellNote == null ? "" : " " + powerShellNote));
+                setNotice(ex.Plain);
+            }
+        }
+
+        void StartPowerShell(string[] arguments)
+        {
+            var host = PowerShellHost.Require();
+            var psi = new ProcessStartInfo(host.FileName) { UseShellExecute = false, WorkingDirectory = Paths.LauncherDir };
+            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+            Paths.Prepare(psi);
+            using var process = new Process { StartInfo = psi };
+            Paths.LogStartProblem(Paths.LogsDir, host.LogLine);
+            try { PowerShellHost.Start(process); }
+            catch (SetupException ex)
+            {
+                Paths.LogStartProblem(Paths.LogsDir, ex.Detail ?? ex.Plain);
+                throw;
             }
         }
 
@@ -482,23 +494,18 @@ sealed class LauncherApp : Component
         // it and starts the new one.
         void RestartToUpdateLauncher()
         {
-            string? powerShellNote = null;
             try
             {
-                var psi = new ProcessStartInfo(WindowsPowerShell.Locate(out powerShellNote)) { UseShellExecute = false, WorkingDirectory = Paths.LauncherDir };
-                foreach (var arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Paths.UpdateLauncherScript,
-                                            "-WaitFor", Environment.ProcessId.ToString() })
-                    psi.ArgumentList.Add(arg);
-                Paths.Prepare(psi);
-                Process.Start(psi);
+                StartPowerShell(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Paths.UpdateLauncherScript,
+                                 "-WaitFor", Environment.ProcessId.ToString()]);
                 exitingRef.Current = true;
                 playAfterPrepRef.Current = false;
                 prepRef.Current?.Stop();
                 ReactorApp.Exit();
             }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            catch (SetupException ex)
             {
-                setNotice($"Couldn't update the launcher: {ex.Message}" + (powerShellNote == null ? "" : " " + powerShellNote));
+                setNotice(ex.Plain);
             }
         }
 

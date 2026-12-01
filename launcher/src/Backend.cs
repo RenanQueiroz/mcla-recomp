@@ -118,8 +118,7 @@ static class Paths
         return string.IsNullOrEmpty(parent) || Setup.PathBudget.IsDriveRoot(parent) ? own : parent;
     }
 
-    /// Says why the setup opened instead of the launcher: the debugger's output and launcher-start.log in the launcher's
-    /// logs folder (best effort: the folder may not be writable).
+    /// Writes a launcher startup or child process diagnostic to the debugger and launcher-start.log (best effort).
     internal static void LogStartProblem(string logsDir, string problem)
     {
         var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {problem}";
@@ -376,37 +375,64 @@ sealed record LauncherSettings
 [JsonSerializable(typeof(LauncherSettings))]
 partial class SettingsJson : JsonSerializerContext;
 
-/// Windows PowerShell 5.1 (what runs build-game.ps1 and update-launcher.ps1), started by its full path. The bare name
-/// "powershell.exe" is looked up by CreateProcess in the exe's folder, the current folder, System32, the Windows folder, and
-/// then in the PATH of the process that starts it. powershell.exe is not in any of the first ones (it is in
-/// System32\WindowsPowerShell\v1.0\), so a bare name depends on that folder being on the PATH, and some Windows tweak tools
-/// take it off: "An error occurred trying to start process 'powershell.exe' ... The system cannot find the file specified"
-/// (fork issue 83).
-/// The launcher is a 64-bit program (win-x64), so Environment.SystemDirectory is System32 and the file is the 64-bit Windows
-/// PowerShell. A 32-bit program on 64-bit Windows would be given SysWOW64 (where the 32-bit one is) and would use Sysnative
-/// for the 64-bit one; the launcher does not need that, so nothing here does it.
-static class WindowsPowerShell
+/// The PowerShell that runs build-game.ps1 and update-launcher.ps1. Use an absolute path even for a PATH entry,
+/// so the file we checked is the one Windows starts.
+sealed record PowerShellHost(string FileName, string Source)
 {
-    /// Under the system folder.
-    public const string UsualPlace = @"WindowsPowerShell\v1.0\powershell.exe";
-    public const string BareName = "powershell.exe";
+    public const string MissingMessage = "Windows PowerShell is missing from this Windows install. Setup needs PowerShell to build the game. "
+        + "Install PowerShell 7 from Microsoft (https://aka.ms/install-powershell), then try again.";
 
-    /// What to start: the full path of Windows PowerShell. Only when that file is not there is it the bare name (the PATH may
-    /// still know it), with a line for the log that says so.
-    public static string Locate(out string? note) => Resolve(Environment.SystemDirectory, out note);
+    public string LogLine => $"Using {Source}: {FileName}";
 
-    /// systemDirectory is a parameter so that a check can give it a folder that has no PowerShell.
-    internal static string Resolve(string? systemDirectory, out string? note)
+    public static PowerShellHost Require() =>
+        Resolve(Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetEnvironmentVariable("PATH"), Setup.DevOptions.Current)
+        ?? throw new Setup.SetupException(MissingMessage, "No PowerShell executable was found.");
+
+    internal static PowerShellHost? Resolve(string systemDirectory, string programFiles, string? path, Setup.DevOptions dev)
     {
-        var usual = string.IsNullOrWhiteSpace(systemDirectory) ? null : Path.Combine(systemDirectory, UsualPlace);
-        if (usual != null && File.Exists(usual))
+        const string windowsName = "powershell.exe";
+        const string coreName = "pwsh.exe";
+        var windows = Path.Combine(systemDirectory, @"WindowsPowerShell\v1.0", windowsName);
+        if (!dev.NoWindowsPowerShell && IsExecutable(windows)) return new(windows, "Windows PowerShell");
+
+        if (dev.PowerShell7 is { } portable)
         {
-            note = null;
-            return usual;
+            if (IsExecutable(portable)) return new(portable, "PowerShell 7 (development option)");
         }
-        note = $"Windows PowerShell was not found at its usual place ({usual ?? @"<the Windows system folder>\" + UsualPlace}); "
-             + $"trying \"{BareName}\" through the PATH instead.";
-        return BareName;
+        else
+        {
+            var core = Path.Combine(programFiles, @"PowerShell\7", coreName);
+            if (IsExecutable(core)) return new(core, "PowerShell 7");
+            if (FindOnPath(path, coreName) is { } coreOnPath) return new(coreOnPath, "PowerShell 7 from PATH");
+        }
+
+        return !dev.NoWindowsPowerShell && FindOnPath(path, windowsName) is { } windowsOnPath
+            ? new(windowsOnPath, "Windows PowerShell from PATH") : null;
+    }
+
+    static bool IsExecutable(string file) => Path.IsPathFullyQualified(file) && File.Exists(file);
+
+    static string? FindOnPath(string? path, string file)
+    {
+        foreach (var entry in (path ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var dir = Environment.ExpandEnvironmentVariables(entry.Trim().Trim('"'));
+            var candidate = Path.Combine(dir, file);
+            if (IsExecutable(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    public static void Start(Process process)
+    {
+        try { process.Start(); }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            var plain = ex.NativeErrorCode is 2 or 3 ? MissingMessage
+                : "Couldn't start PowerShell. Check that PowerShell opens on this PC, then try again.";
+            throw new Setup.SetupException(plain, $"Windows error {ex.NativeErrorCode} starting {process.StartInfo.FileName}.", ex);
+        }
     }
 }
 
@@ -653,14 +679,14 @@ sealed class BuildRun
         this.onLine = onLine;
         var launcherDir = options?.LauncherDir ?? Paths.LauncherDir;
         var logsDir = options?.LogsDir ?? Paths.LogsDir;
+        var host = PowerShellHost.Require();
         Directory.CreateDirectory(logsDir);
         foreach (var old in new DirectoryInfo(logsDir).GetFiles("build-*.log").OrderByDescending(f => f.Name).Skip(KeepLogs - 1))
             old.Delete();
         LogFile = Path.Combine(logsDir, $"build-{DateTime.Now:yyyyMMdd-HHmmss}.log");
         log = new StreamWriter(LogFile, append: false, new UTF8Encoding(false)) { AutoFlush = true };
 
-        // By its full path: the PATH of some PCs lacks Windows PowerShell's folder (fork issue 83).
-        var psi = new ProcessStartInfo(WindowsPowerShell.Locate(out var powerShellNote))
+        var psi = new ProcessStartInfo(host.FileName)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -668,7 +694,6 @@ sealed class BuildRun
             RedirectStandardError = true,
             WorkingDirectory = launcherDir,
         };
-        if (powerShellNote != null) Emit(powerShellNote);
         // -NonInteractive: if make_pc.ps1 finds a tool missing and asks to
         // install it, the build fails with that message instead of waiting
         // for an answer nobody can give.
@@ -685,7 +710,15 @@ sealed class BuildRun
         process = new Process { StartInfo = psi };
         process.OutputDataReceived += (_, e) => { if (e.Data != null) Emit(e.Data); };
         process.ErrorDataReceived += (_, e) => { if (e.Data != null) Emit(e.Data); };
-        process.Start();
+        Emit(host.LogLine);
+        try { PowerShellHost.Start(process); }
+        catch (Setup.SetupException ex)
+        {
+            log.WriteLine(ex.Detail ?? ex.Plain);
+            process.Dispose();
+            log.Dispose();
+            throw;
+        }
         Setup.ChildJob.AssignIfEnabled(process);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();

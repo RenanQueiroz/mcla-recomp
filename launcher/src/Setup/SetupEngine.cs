@@ -216,6 +216,7 @@ sealed class SetupEngine
 
         try
         {
+            PowerShellHost.Require();
             Prepare();
             var fingerprint = ctx.Release.Game!.ToFingerprint();
 

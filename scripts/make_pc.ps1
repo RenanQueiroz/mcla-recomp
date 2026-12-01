@@ -1086,7 +1086,8 @@ try {
                 (Test-Path -LiteralPath "$root\tools\$llvmName\bin\clang.exe")) {
                 "FSR: FidelityFX's runtime is made by the msvc toolchain, which is here: building its SDK once for it (make_pc.ps1 -Toolchain msvc -Until sdk)"
                 $ErrorActionPreference = "Continue"
-                & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Toolchain msvc -Until sdk 2>&1 | ForEach-Object { "$_" }
+                $powerShell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+                & $powerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Toolchain msvc -Until sdk 2>&1 | ForEach-Object { "$_" }
                 $msvcStatus = $LASTEXITCODE
                 $ErrorActionPreference = "Stop"
                 if ($msvcStatus -ne 0) { "note: the msvc SDK build did not finish ($msvcStatus), so FSR's runtime is not there (out\logs has the log)" }

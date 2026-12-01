@@ -17,6 +17,8 @@
 //                   the real saves or shader cache
 //   MCLA_DEV_SHOTS=<folder>  a PNG of the window at each page, saved there
 //   --quit-after=<seconds>   close the window after that long (for a run nobody is watching)
+//   --no-windows-powershell  test a PC without Windows PowerShell, including on the PATH
+//   --powershell7=<exe>      look only at this absolute path for PowerShell 7 (use a missing path to test without it)
 namespace MclaLauncher.Setup;
 
 sealed class DevOptions
@@ -32,8 +34,10 @@ sealed class DevOptions
     public string GameArguments { get; init; } = "";
     public string? ShotsDir { get; init; }
     public int QuitAfterSeconds { get; init; }
+    public bool NoWindowsPowerShell { get; init; }
+    public string? PowerShell7 { get; init; }
 
-    public bool Any => ReleaseSource != null || GitHubWeb != null || GitHubApi != null || Downloads != null || InstallDir != null || GamePath != null || InPlace || Auto || GameArguments.Length > 0 || ShotsDir != null || QuitAfterSeconds > 0;
+    public bool Any => ReleaseSource != null || GitHubWeb != null || GitHubApi != null || Downloads != null || InstallDir != null || GamePath != null || InPlace || Auto || GameArguments.Length > 0 || ShotsDir != null || QuitAfterSeconds > 0 || NoWindowsPowerShell || PowerShell7 != null;
 
     public static DevOptions Current { get; } = Parse(Environment.GetCommandLineArgs().Skip(1), Environment.GetEnvironmentVariable);
 
@@ -54,6 +58,8 @@ sealed class DevOptions
             GameArguments = Env("MCLA_WIZARD_GAME_ARGS") ?? "",
             ShotsDir = Env("MCLA_DEV_SHOTS"),
             QuitAfterSeconds = int.TryParse(Option("quit-after"), out var quit) ? quit : 0,
+            NoWindowsPowerShell = args.Contains("--no-windows-powershell"),
+            PowerShell7 = Option("powershell7"),
         };
     }
 
@@ -72,6 +78,8 @@ sealed class DevOptions
         if (Auto) parts.Add("automatic");
         if (ShotsDir != null) parts.Add($"screenshots to {ShotsDir}");
         if (QuitAfterSeconds > 0) parts.Add($"closes after {QuitAfterSeconds} s");
+        if (NoWindowsPowerShell) parts.Add("Windows PowerShell is hidden");
+        if (PowerShell7 != null) parts.Add($"PowerShell 7 at {PowerShell7}");
         return string.Join("; ", parts);
     }
 }
