@@ -4,7 +4,7 @@ r"""Fetches the successor's setup for the bridge release (launcher/successor.jso
 
 Prints the file name when there is a successor (nothing when successor.json is off, so the workflow can tell). The file is kept only when its size and SHA-256 are the pinned ones
 (the same pins the hook in launcher/successor.ps1 checks on the player's PC); a download of another size or hash is deleted and the script fails. --from takes the file from a
-folder instead of the web (a local rehearsal of the release). The addresses are https://github.com/<owner>/<repo>/releases/download/<tag>/<asset> only (cilib.read_successor).
+folder instead of the web (a scripted run). The addresses are https://github.com/<owner>/<repo>/releases/download/<tag>/<asset> only (cilib.read_successor).
 """
 import argparse
 import pathlib

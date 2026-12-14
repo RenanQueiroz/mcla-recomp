@@ -135,7 +135,7 @@ function Invoke-SuccessorHandOver {
         [string]$Source = $env:MCLA_SUCCESSOR_SOURCE,
         [switch]$Force,                 # offer again even when this commit was offered
         [switch]$NoStart,               # fetch and check only
-        [string[]]$SetupArguments = @(), # more arguments for LARecomp's setup (the tests and the rehearsal: --headless --yes ...)
+        [string[]]$SetupArguments = @(), # more arguments for LARecomp's setup (scripted runs: --headless --yes ...)
         [string]$LauncherFolder = "",    # the folder of the fork's launcher, when the caller knows it
         [string]$ConfigPath = ""         # the config bundled with the launcher, when the checkout has not been updated yet
     )
