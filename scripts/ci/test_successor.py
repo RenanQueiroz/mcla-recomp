@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("an address naming another file is refused", raises(lambda: cilib.read_successor(config(setup_urls=[url.replace("LARecompLauncher.exe", "Other.exe")])), "does not name"))
 
     # --- successor_entries
-    installer, successor = cilib.successor_entries(cilib.read_successor(config()), setup, {"asset": "MCLA-Setup.exe"}, "RenanQueiroz/mcla-recomp", "v0.4.0")
+    installer, successor = cilib.successor_entries(cilib.read_successor(config()), setup, {"asset": "MCLA-Setup.exe", "sha256": "1" * 64, "size": 100}, "RenanQueiroz/mcla-recomp", "v0.4.0")
     check("the installer entry remains the fork setup", installer["asset"] == "MCLA-Setup.exe")
     check("the successor entry pins the setup", successor["setup"]["asset"] == "LARecompLauncher.exe" and successor["setup"]["sha256"] == sha and successor["setup"]["size"] == size)
     check("it has the fields the older launchers read (asset, sha256, size)", all(k in installer for k in ("asset", "sha256", "size")))
@@ -107,4 +107,11 @@ with tempfile.TemporaryDirectory() as tmp:
 
 print()
 print("test_successor: all passed" if failed == 0 else f"test_successor: {failed} failed")
-sys.exit(0 if failed == 0 else 1)
+if __name__ == "__main__":
+    sys.exit(0 if failed == 0 else 1)
+if __name__ != "__main__":
+    import unittest
+
+    class SuccessorChecks(unittest.TestCase):
+        def test_successor_checks(self):
+            self.assertEqual(failed, 0, f"{failed} successor checks failed")
