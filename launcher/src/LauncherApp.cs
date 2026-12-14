@@ -813,7 +813,7 @@ sealed class LauncherApp : Component
                         var host = PowerShellHost.Require();
                         var result = await Proc.RunAsync(host.FileName,
                             ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
-                             "-Repo", Paths.Repo, "-LauncherFolder", AppContext.BaseDirectory], TimeSpan.FromMinutes(10));
+                             "-Repo", Paths.Repo, "-LauncherFolder", Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)], TimeSpan.FromMinutes(10));
                         setNotice(result.ExitCode == 0 ? "LARecomp setup is open." : $"Couldn't open LARecomp setup. {result.Error}");
                     }
                     catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or SetupException)

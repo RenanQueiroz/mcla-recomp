@@ -89,9 +89,14 @@ function Get-SuccessorFile($Pinned, [string]$Into, [string]$Source = "") {
 
 # Starts a program in a window of its own that does not end with this process or its job (the launcher's job object kills what its build started when the launcher
 # closes): the WMI service starts it. Falls back to the shell, which is outside the pipes the launcher reads the build's output from. Returns a process id, or 0.
+function Quote-SuccessorArgument([string]$Value) {
+    # Windows command-line parsing treats backslashes before a quote specially.
+    return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
 function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory) {
-    $line = '"' + $Exe + '"'
-    foreach ($argument in $Arguments) { $line += ' "' + $argument + '"' }
+    $line = Quote-SuccessorArgument $Exe
+    foreach ($argument in $Arguments) { $line += ' ' + (Quote-SuccessorArgument $argument) }
     try {
         $made = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $line; CurrentDirectory = $WorkingDirectory } -ErrorAction Stop
         if ($made.ReturnValue -eq 0) { return [int]$made.ProcessId }
@@ -99,7 +104,7 @@ function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$Wo
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $Exe
-        $psi.Arguments = (($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+        $psi.Arguments = (($Arguments | ForEach-Object { Quote-SuccessorArgument $_ }) -join ' ')
         $psi.WorkingDirectory = $WorkingDirectory
         $psi.UseShellExecute = $true
         $process = [System.Diagnostics.Process]::Start($psi)

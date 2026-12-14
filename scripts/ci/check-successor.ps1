@@ -20,6 +20,8 @@ function Check([string]$What, [bool]$Ok, [string]$Why = "") {
 }
 
 . (Join-Path $repoRoot "launcher\successor.ps1")
+Check "a launcher folder ending in a backslash stays one argument" ((Quote-SuccessorArgument 'C:\launcher\') -eq '"C:\launcher\\"')
+Check "spaces stay inside the argument" ((Quote-SuccessorArgument 'C:\My Launcher') -eq '"C:\My Launcher"')
 $env:MCLA_SUCCESSOR_SOURCE = ""
 $env:MCLA_NO_SUCCESSOR = ""
 
@@ -79,6 +81,10 @@ $r = Invoke-SuccessorHandOver -Repo $repo -Source $web
 Check "a later rebuild does not open it again" ($r.Status -eq "already")
 $r = Invoke-SuccessorHandOver -Repo $repo -Source $web -Force
 Check "-Force offers again" ($r.Status -eq "offered")
+$forcedMarker = Get-Content -LiteralPath "$repo\out\successor-offered.json" -Raw | ConvertFrom-Json
+foreach ($startedId in @($marker.processId, $forcedMarker.processId)) {
+    Wait-Process -Id $startedId -Timeout 10 -ErrorAction SilentlyContinue
+}
 Remove-Item -LiteralPath "$repo\out\successor-offered.json", "$repo\out\successor" -Recurse -Force
 
 # 4. What is refused: another file, another size, another address. Nothing is run, nothing is left behind, the words say nothing was changed.
