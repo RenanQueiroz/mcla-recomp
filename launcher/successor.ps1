@@ -131,12 +131,14 @@ function Invoke-SuccessorHandOver {
         [switch]$Force,                 # offer again even when this commit was offered
         [switch]$NoStart,               # fetch and check only
         [string[]]$SetupArguments = @(), # more arguments for LARecomp's setup (the tests and the rehearsal: --headless --yes ...)
-        [string]$LauncherFolder = ""     # the folder of the fork's launcher, when the caller knows it (else the parent process that started this build says)
+        [string]$LauncherFolder = "",    # the folder of the fork's launcher, when the caller knows it
+        [string]$ConfigPath = ""         # the config bundled with the launcher, when the checkout has not been updated yet
     )
     $outcome = { param($status, $message, $where = "") [pscustomobject]@{ Status = $status; Message = $message; Path = $where } }
     try {
         if ($env:MCLA_NO_SUCCESSOR -eq "1") { return (& $outcome "none" "") }
-        $config = Read-SuccessorConfig (Join-Path $Repo "launcher\successor.json")
+        if (-not $ConfigPath) { $ConfigPath = Join-Path $Repo "launcher\successor.json" }
+        $config = Read-SuccessorConfig $ConfigPath
         if (-not $config) { return (& $outcome "none" "") }
         $commit = (& git.exe -C $Repo rev-parse HEAD 2>$null | Select-Object -First 1)
         $out = Join-Path $Repo "out"

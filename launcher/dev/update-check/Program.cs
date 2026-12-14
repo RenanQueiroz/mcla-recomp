@@ -30,6 +30,7 @@ static class Program
         {
             var command = args.Length > 0 ? args[0] : "";
             var stub = args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("MCLA_SETUP_STUB");
+            if (command is "banner" or "all") Banner();
             if (command is "swap" or "all") Swap();
             if (command is "download" or "all") Download().GetAwaiter().GetResult();
             if (command == "download-loop")
@@ -45,7 +46,7 @@ static class Program
                 if (stub == null || !File.Exists(stub)) { Console.Error.WriteLine("setup needs the path of the bare MCLA-Setup.exe"); return 2; }
                 Setup(Path.GetFullPath(stub));
             }
-            if (command is not ("swap" or "download" or "download-loop" or "setup" or "all")) { Console.Error.WriteLine("swap | download | download-loop <times> | setup <MCLA-Setup.exe> | all <MCLA-Setup.exe>"); return 2; }
+            if (command is not ("banner" or "swap" or "download" or "download-loop" or "setup" or "all")) { Console.Error.WriteLine("swap | download | download-loop <times> | setup <MCLA-Setup.exe> | all <MCLA-Setup.exe>"); return 2; }
         }
         finally
         {
@@ -62,6 +63,35 @@ static class Program
         checks++;
         if (!ok) failures++;
         if (!ok || !quiet) Console.WriteLine($"  {(ok ? "ok  " : "FAIL")} {what}");
+    }
+
+    static void Banner()
+    {
+        Section("successor banner state");
+        var root = Dir("banner");
+        var config = Path.Combine(root, "successor.json");
+        Check(!SuccessorBanner.Enabled(config), "missing configuration hides the banner");
+        File.WriteAllText(config, "{\"enabled\":false}");
+        Check(!SuccessorBanner.Enabled(config), "disabled bridge hides the banner");
+        File.WriteAllText(config, "{\"enabled\":true}");
+        Check(SuccessorBanner.Enabled(config), "enabled bridge shows the banner");
+        File.WriteAllText(config, "{");
+        Check(!SuccessorBanner.Enabled(config), "damaged configuration hides the banner");
+        var install = Path.Combine(root, "install");
+        var repo = Path.Combine(root, "fork");
+        Directory.CreateDirectory(Path.Combine(install, "state"));
+        var exe = Path.Combine(install, "LARecompLauncher.exe");
+        var record = Path.Combine(install, "state", "fork-migration.json");
+        var path = System.Text.Json.JsonSerializer.Serialize(repo);
+        File.WriteAllText(record, "{\"status\":\"done\",\"forkRepo\":" + path + "}");
+        Check(SuccessorBanner.MovedLauncher(install, repo) == null, "missing launcher is not a completed move");
+        File.WriteAllText(exe, "test");
+        Check(SuccessorBanner.MovedLauncher(install, repo) == exe, "completed move opens its launcher");
+        Check(SuccessorBanner.MovedLauncher(install, repo + "-other") == null, "another fork is not this move");
+        File.WriteAllText(record, "{\"status\":\"partial\",\"forkRepo\":" + path + "}");
+        Check(SuccessorBanner.MovedLauncher(install, repo) == null, "partial move is not reported done");
+        File.WriteAllText(record, "broken");
+        Check(SuccessorBanner.MovedLauncher(install, repo) == null, "damaged migration record is ignored");
     }
 
     static void Section(string name) { if (!quiet) Console.WriteLine($"\n{name}"); }

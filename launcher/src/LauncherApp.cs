@@ -109,6 +109,9 @@ sealed class LauncherApp : Component
         // What was typed in the Player name box (null: show the file's), spaces and all.
         var (nameDraft, setNameDraft) = UseState<string?>(null);
         var (confirmExit, setConfirmExit) = UseState(false);
+        var (hideSuccessor, setHideSuccessor) = UseState(false);
+        var (moving, setMoving) = UseState(false);
+        var (movedLauncher, setMovedLauncher) = UseState<string?>(null, threadSafe: true);
         var buildRef = UseRef<BuildRun?>(null);
         var exitingRef = UseRef(false);
         var autoPlayDoneRef = UseRef(false);
@@ -548,6 +551,26 @@ sealed class LauncherApp : Component
 
         UseEffect(() =>
         {
+            var cts = new CancellationTokenSource();
+            _ = Task.Run(async () =>
+            {
+                string? last = null;
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+                try
+                {
+                    do
+                    {
+                        var current = SuccessorBanner.MovedLauncher(SuccessorBanner.RememberedInstall(), Paths.Repo);
+                        if (current != last) { last = current; setMovedLauncher(current); }
+                    } while (await timer.WaitForNextTickAsync(cts.Token));
+                }
+                catch (OperationCanceledException) { }
+            });
+            return () => cts.Cancel();
+        }, Array.Empty<object>());
+
+        UseEffect(() =>
+        {
             try { settings.Save(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -760,6 +783,45 @@ sealed class LauncherApp : Component
 
         static Element Info(string title, string? message, InfoBarSeverity severity) =>
             (InfoBar(title, message) with { IsOpen = true, IsClosable = false }).Severity(severity);
+
+        Element? SuccessorBar()
+        {
+            var config = Path.Combine(AppContext.BaseDirectory, "successor.json");
+            if (hideSuccessor || !SuccessorBanner.Enabled(config)) return null;
+            var moved = movedLauncher;
+            return (InfoBar(moved == null ? "Move to LARecomp" : "You've moved to LARecomp",
+                moved == null ? "LARecomp continues this project. Your save, achievements and language come with you."
+                              : "Your move is complete. You can open LARecomp here.") with
+            {
+                IsOpen = true,
+                IsClosable = true,
+                OnClosed = () => setHideSuccessor(true),
+                ActionButtonContent = moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp",
+                OnActionButtonClick = async () =>
+                {
+                    if (moving) return;
+                    if (moved != null)
+                    {
+                        try { Process.Start(new ProcessStartInfo(moved) { UseShellExecute = true }); }
+                        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+                        { setNotice($"Couldn't open LARecomp: {ex.Message}"); }
+                        return;
+                    }
+                    setMoving(true);
+                    try
+                    {
+                        var host = PowerShellHost.Require();
+                        var result = await Proc.RunAsync(host.FileName,
+                            ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
+                             "-Repo", Paths.Repo, "-LauncherFolder", AppContext.BaseDirectory], TimeSpan.FromMinutes(10));
+                        setNotice(result.ExitCode == 0 ? "LARecomp setup is open." : $"Couldn't open LARecomp setup. {result.Error}");
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or SetupException)
+                    { setNotice($"Couldn't open LARecomp setup: {ex.Message}"); }
+                    finally { setMoving(false); }
+                },
+            }).Severity(InfoBarSeverity.Informational);
+        }
 
         Element StatusBar()
         {
@@ -1226,7 +1288,7 @@ sealed class LauncherApp : Component
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Auto],
             Header().Grid(row: 0),
-            VStack(8, DevBar(), StatusBar(), WhatsNew(), LauncherUpdateBar(), CountdownBar(), NoticeBar()).Margin(0, 16, 0, 0).Grid(row: 1),
+            VStack(8, DevBar(), SuccessorBar(), StatusBar(), WhatsNew(), LauncherUpdateBar(), CountdownBar(), NoticeBar()).Margin(0, 16, 0, 0).Grid(row: 1),
             MainPane().Grid(row: 2),
             ActivityRow().Grid(row: 3),
             Actions().Grid(row: 4),

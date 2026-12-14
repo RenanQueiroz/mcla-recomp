@@ -46,6 +46,9 @@
 
   <ItemGroup>
     <Content Include="launcher.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\successor.json" Link="successor.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\successor.ps1" Link="successor.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\successor-banner.ps1" Link="successor-banner.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The folder swap of an update (SelfUpdate.cs), shared with the installer program. -->
     <Compile Include="..\installer\FolderSwap.cs" Link="SelfUpdate\FolderSwap.cs" />
   </ItemGroup>

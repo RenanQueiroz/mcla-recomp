@@ -58,6 +58,16 @@ $env:MCLA_NO_SUCCESSOR = ""
 $r = Invoke-SuccessorHandOver -Repo $repo -Source $web -NoStart
 Check "the pinned file is fetched and checked" ($r.Status -eq "offered" -and $r.Path -and (Get-FileHash -LiteralPath $r.Path -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha) $r.Message
 Check "-NoStart remembers nothing" (-not (Test-Path "$repo\out\successor-offered.json"))
+# A launcher updated before its checkout uses its bundled pin.
+Copy-Item -LiteralPath "$repo\launcher\successor.json" -Destination "$Root\bundled.json"
+Write-Config -Enabled $false
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web -ConfigPath "$Root\bundled.json" -NoStart -Force
+Check "the bundled pin works before the checkout is updated" ($r.Status -eq "offered") $r.Message
+Write-Config -Pin ("0" * 64)
+Copy-Item -LiteralPath "$repo\launcher\successor.json" -Destination "$Root\bundled.json" -Force
+$r = Invoke-SuccessorHandOver -Repo $repo -Source $web -ConfigPath "$Root\bundled.json" -NoStart -Force
+Check "the bundled pin still refuses different bytes" ($r.Status -eq "refused") $r.Message
+Write-Config
 
 # 3. Started detached, once per commit.
 $r = Invoke-SuccessorHandOver -Repo $repo -Source $web
