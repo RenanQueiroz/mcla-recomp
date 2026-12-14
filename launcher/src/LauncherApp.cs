@@ -570,7 +570,7 @@ sealed class LauncherApp : Component
                 catch (OperationCanceledException) { }
             });
             return () => cts.Cancel();
-        }, new object[] { successorEnabled });
+        }, Array.Empty<object>());
 
         UseEffect(() =>
         {
@@ -787,6 +787,38 @@ sealed class LauncherApp : Component
         static Element Info(string title, string? message, InfoBarSeverity severity) =>
             (InfoBar(title, message) with { IsOpen = true, IsClosable = false }).Severity(severity);
 
+        async Task OpenSuccessorAsync()
+        {
+            if (moving) return;
+            try
+            {
+                if (movedLauncher != null)
+                {
+                    Process.Start(new ProcessStartInfo(movedLauncher) { UseShellExecute = true });
+                    return;
+                }
+                setMoving(true);
+                var host = PowerShellHost.Require();
+                var result = await Proc.RunAsync(host.FileName,
+                    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
+                     "-Repo", Paths.Repo, "-LauncherFolder", Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)], TimeSpan.FromMinutes(10));
+                var message = string.IsNullOrWhiteSpace(result.Error) ? "The setup did not open. Try again." : result.Error.Trim();
+                setNotice(result.ExitCode == 0 ? "LARecomp setup is open." : $"Couldn't open LARecomp setup. {message}");
+            }
+            catch (Exception)
+            {
+                setNotice(movedLauncher == null ? "Couldn't open LARecomp setup. Try again." : "Couldn't open LARecomp. Try again.");
+            }
+            finally
+            {
+                if (movedLauncher == null && !moving)
+                {
+                    try { setMoving(false); }
+                    catch (Exception) { setNotice("Couldn't finish the move. Try again."); }
+                }
+            }
+        }
+
         Element? SuccessorBar()
         {
             if (hideSuccessor || !successorEnabled) return null;
@@ -798,38 +830,9 @@ sealed class LauncherApp : Component
                 IsOpen = true,
                 IsClosable = true,
                 OnClosed = () => setHideSuccessor(true),
-                ActionButton = Button(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp").IsEnabled(!moving),
-                OnActionButtonClick = async () =>
-                {
-                    try
-                    {
-                        if (moving) return;
-                        if (moved != null)
-                        {
-                            Process.Start(new ProcessStartInfo(moved) { UseShellExecute = true });
-                            return;
-                        }
-                        setMoving(true);
-                        var host = PowerShellHost.Require();
-                        var result = await Proc.RunAsync(host.FileName,
-                            ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
-                             "-Repo", Paths.Repo, "-LauncherFolder", Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)], TimeSpan.FromMinutes(10));
-                        var message = string.IsNullOrWhiteSpace(result.Error) ? "The setup did not open. Try again." : result.Error.Trim();
-                        setNotice(result.ExitCode == 0 ? "LARecomp setup is open." : $"Couldn't open LARecomp setup. {message}");
-                    }
-                    catch (Exception)
-                    {
-                        setNotice(moved == null ? "Couldn't open LARecomp setup. Try again." : "Couldn't open LARecomp. Try again.");
-                    }
-                    finally
-                    {
-                        if (moved == null && !moving)
-                        {
-                            try { setMoving(false); }
-                            catch (Exception) { setNotice("Couldn't finish the move. Try again."); }
-                        }
-                    }
-                },
+                Content = Button(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp",
+                    () => _ = OpenSuccessorAsync()).AccentButton().IsEnabled(!moving)
+                    .AutomationName(moved == null ? "Move to LARecomp" : "Open LARecomp"),
             }).Severity(InfoBarSeverity.Informational);
         }
 
