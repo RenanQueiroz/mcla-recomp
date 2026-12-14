@@ -35,8 +35,8 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 $Out = (Resolve-Path -LiteralPath $Out).ProviderPath
 
 # For the launcher to know which source it was built from, as a build on the player's PC leaves it.
-$source = & git.exe -C $repo log -1 --format=%H -- launcher/src launcher/build-launcher.ps1
-if ($LASTEXITCODE -ne 0 -or -not $source) { throw "git log could not name the commit of the launcher's source (a shallow clone?)" }
+. (Join-Path $PSScriptRoot "launcher-source.ps1")
+$source = Get-LauncherSourceCommit -RepoPath $repo
 Set-Content -LiteralPath "$Out\source-commit.txt" -Value $source -Encoding ASCII
 
 python -I "$PSScriptRoot\launcher-notices.py" $Out "$Out\notices"

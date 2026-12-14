@@ -20,10 +20,57 @@ function Check([string]$What, [bool]$Ok, [string]$Why = "") {
 }
 
 . (Join-Path $repoRoot "launcher\successor.ps1")
+. (Join-Path $repoRoot "scripts\ci\launcher-source.ps1")
 Check "a launcher folder ending in a backslash stays one argument" ((Quote-SuccessorArgument 'C:\launcher\') -eq '"C:\launcher\\"')
 Check "spaces stay inside the argument" ((Quote-SuccessorArgument 'C:\My Launcher') -eq '"C:\My Launcher"')
 $env:MCLA_SUCCESSOR_SOURCE = ""
 $env:MCLA_NO_SUCCESSOR = ""
+
+# The source-commit paths come from the actual project file, so a newly linked
+# launcher file is covered without maintaining a second asset list.
+$sourceRepo = Join-Path $Root "source commit check"
+$sourceProject = Join-Path $sourceRepo "launcher\src\MclaLauncher.csproj"
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $sourceProject), (Join-Path $sourceRepo "scripts\ci") | Out-Null
+Copy-Item -LiteralPath (Join-Path $repoRoot "launcher\src\MclaLauncher.csproj") -Destination $sourceProject
+Copy-Item -LiteralPath (Join-Path $repoRoot "launcher\build-launcher.ps1") -Destination (Join-Path $sourceRepo "launcher\build-launcher.ps1")
+Copy-Item -LiteralPath (Join-Path $repoRoot "launcher\LICENSE") -Destination (Join-Path $sourceRepo "launcher\LICENSE")
+Copy-Item -LiteralPath (Join-Path $repoRoot "scripts\mcla-lib.ps1") -Destination (Join-Path $sourceRepo "scripts\mcla-lib.ps1")
+Copy-Item -LiteralPath (Join-Path $repoRoot "scripts\ci\launcher-source.ps1") -Destination (Join-Path $sourceRepo "scripts\ci\launcher-source.ps1")
+Copy-Item -LiteralPath (Join-Path $repoRoot "scripts\ci\publish-launcher.ps1") -Destination (Join-Path $sourceRepo "scripts\ci\publish-launcher.ps1")
+Copy-Item -LiteralPath (Join-Path $repoRoot "scripts\ci\launcher-notices.py") -Destination (Join-Path $sourceRepo "scripts\ci\launcher-notices.py")
+Copy-Item -LiteralPath (Join-Path $repoRoot "scripts\ci\zipdir.py") -Destination (Join-Path $sourceRepo "scripts\ci\zipdir.py")
+New-Item -ItemType Directory -Force -Path (Join-Path $sourceRepo "launcher\src"), (Join-Path $sourceRepo "launcher\installer") | Out-Null
+[IO.File]::WriteAllText((Join-Path $sourceRepo "launcher\src\Source.cs"), "// source`n")
+foreach ($path in (Get-LauncherSourcePaths $sourceRepo)) {
+    $full = Join-Path $sourceRepo $path.Replace('/', '\')
+    if ($full -eq $sourceProject) { continue }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $full) | Out-Null
+    if (-not (Test-Path -LiteralPath $full)) { [IO.File]::WriteAllText($full, "scratch`n") }
+}
+$outsidePath = Join-Path $sourceRepo "docs\outside-launcher.txt"
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outsidePath) | Out-Null
+[IO.File]::WriteAllText($outsidePath, "outside`n")
+& git.exe -C $sourceRepo init -q 2>$null
+& git.exe -C $sourceRepo add -A
+& git.exe -C $sourceRepo -c user.name=check -c user.email=check@localhost commit -q -m "initial source" 2>$null
+$sourceBefore = Get-LauncherSourceCommit -RepoPath $sourceRepo
+[IO.File]::AppendAllText((Join-Path $sourceRepo "launcher\successor.json"), "changed`n")
+& git.exe -C $sourceRepo add -A
+& git.exe -C $sourceRepo -c user.name=check -c user.email=check@localhost commit -q -m "change successor config" 2>$null
+$successorChange = (& git.exe -C $sourceRepo rev-parse HEAD).Trim()
+$sourceAfterSuccessor = Get-LauncherSourceCommit -RepoPath $sourceRepo
+Check "successor.json changes launcher sourceCommit" ($sourceAfterSuccessor -eq $successorChange) "got $sourceAfterSuccessor, expected $successorChange"
+[IO.File]::AppendAllText((Join-Path $sourceRepo "launcher\src\Source.cs"), "// changed`n")
+& git.exe -C $sourceRepo add -A
+& git.exe -C $sourceRepo -c user.name=check -c user.email=check@localhost commit -q -m "change launcher source" 2>$null
+$srcChange = (& git.exe -C $sourceRepo rev-parse HEAD).Trim()
+$sourceAfterSrc = Get-LauncherSourceCommit -RepoPath $sourceRepo
+Check "launcher/src changes launcher sourceCommit" ($sourceAfterSrc -eq $srcChange) "got $sourceAfterSrc, expected $srcChange"
+[IO.File]::AppendAllText($outsidePath, "changed`n")
+& git.exe -C $sourceRepo add -A
+& git.exe -C $sourceRepo -c user.name=check -c user.email=check@localhost commit -q -m "change unrelated file" 2>$null
+$sourceAfterOutside = Get-LauncherSourceCommit -RepoPath $sourceRepo
+Check "a file outside the launcher leaves sourceCommit unchanged" ($sourceAfterOutside -eq $srcChange) "got $sourceAfterOutside, expected $srcChange"
 
 # A scratch checkout (a git repository with one commit, so that "this commit was offered" has a commit), a folder that stands in for the web, and the stand-in setup.
 $repo = Join-Path $Root "install\mcla-recomp"
@@ -70,6 +117,23 @@ Copy-Item -LiteralPath "$repo\launcher\successor.json" -Destination "$Root\bundl
 $r = Invoke-SuccessorHandOver -Repo $repo -Source $web -ConfigPath "$Root\bundled.json" -NoStart -Force
 Check "the bundled pin still refuses different bytes" ($r.Status -eq "refused") $r.Message
 Write-Config
+
+# The banner wrapper is shipped beside the pin and must work when the installed
+# launcher folder has spaces in its name.
+$bundledFolder = Join-Path $Root "bundled launcher folder with spaces"
+New-Item -ItemType Directory -Force -Path $bundledFolder | Out-Null
+Copy-Item -LiteralPath "$repo\launcher\successor.json", (Join-Path $repoRoot "launcher\successor.ps1"), (Join-Path $repoRoot "launcher\successor-banner.ps1") -Destination $bundledFolder
+$env:MCLA_SUCCESSOR_SOURCE = $web
+$bannerRun = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bundledFolder "successor-banner.ps1") -Repo $repo -LauncherFolder $bundledFolder 2>&1)
+$env:MCLA_SUCCESSOR_SOURCE = ""
+$bannerExit = $LASTEXITCODE
+$bannerMarker = Test-Path -LiteralPath "$repo\out\successor-offered.json"
+Check "successor-banner.ps1 runs from a bundled folder with spaces" ($bannerExit -eq 0 -and $bannerMarker) ($bannerRun -join " ")
+if ($bannerMarker) {
+    $bannerProcess = (Get-Content -LiteralPath "$repo\out\successor-offered.json" -Raw | ConvertFrom-Json).processId
+    Wait-Process -Id $bannerProcess -Timeout 10 -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "$repo\out\successor-offered.json", "$repo\out\successor" -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # 3. Started detached, once per commit.
 $r = Invoke-SuccessorHandOver -Repo $repo -Source $web

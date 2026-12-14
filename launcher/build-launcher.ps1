@@ -25,14 +25,12 @@ if (Get-Process MclaLauncher -ErrorAction SilentlyContinue | Where-Object { $_.P
 & $dotnet publish "$PSScriptRoot\src\MclaLauncher.csproj" -c Release -r win-x64 -p:Platform=x64 -o $app
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
-# The last commit that changed the launcher, for the launcher to notice when an
-# update brings a newer one (it then offers to rebuild itself). git is told, as everywhere
-# in this project (Set-GitEnvironment, scripts\mcla-lib.ps1), to read none of the PC's git
-# settings and to trust the checkout (safe.directory=*: issue #64).
-. "$PSScriptRoot\..\scripts\mcla-lib.ps1"
-Set-GitEnvironment
-$source = & git.exe -C $PSScriptRoot log -1 --format=%H -- src build-launcher.ps1 2>$null
-if ($LASTEXITCODE -eq 0 -and $source) { Set-Content -LiteralPath "$app\source-commit.txt" -Value $source -Encoding ASCII }
+# The source commit includes every file represented by the launcher's output
+# folder; the shared helper derives linked files from MclaLauncher.csproj.
+. "$PSScriptRoot\..\scripts\ci\launcher-source.ps1"
+$repo = Split-Path $PSScriptRoot -Parent
+$source = Get-LauncherSourceCommit -RepoPath $repo
+Set-Content -LiteralPath "$app\source-commit.txt" -Value $source -Encoding ASCII
 
 if (-not $NoShortcut) {
     $desktop = [Environment]::GetFolderPath("Desktop")

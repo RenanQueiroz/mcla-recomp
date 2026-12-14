@@ -126,8 +126,9 @@ Run the workflow from `main` with the version tag; all jobs green. Then, on the 
    on every asset (workflow `Release (draft only)`, `release.yml` on `main`, the draft's commit).
    `release.json` against the files and the commit: tag, commit, every size and SHA-256, the installer's
    version, the patches digest in both asset names, and `launcher.sourceCommit`, which is the last commit
-   that changed `launcher/src` or `launcher/build-launcher.ps1`
-   (`git log -1 --format=%H -- launcher/src launcher/build-launcher.ps1`), **not** the release commit.
+   represented by the launcher's output folder. The build and publish scripts get it from the shared
+   path list in `scripts/ci/launcher-source.ps1` (`. .\scripts\ci\launcher-source.ps1; Get-LauncherSourceCommit
+   -RepoPath (Get-Location).Path`), **not** the release commit.
    Read `NOTICES.txt`. List the source archive (no `.git`, no game files). The patches in the SDK bundle
    equal `patches/` at the commit.
 2. **The installer.** `MCLA-Setup.exe --silent` into a scratch folder (it is unsigned, so SmartScreen
