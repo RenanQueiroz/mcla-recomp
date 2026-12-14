@@ -221,7 +221,7 @@ release = {
 # --- the bridge release: keep the fork installer so existing launchers receive the banner
 if successor_config:
     try:
-        fork_installer, successor_block = cilib.successor_entries(successor_config, successor_file, release["installer"], a.repository, a.tag)
+        _, successor_block = cilib.successor_entries(successor_config, successor_file, release["installer"], a.repository, a.tag)
     except ValueError as e:
         sys.exit(f"assemble-release: {e}")
     release["successor"] = successor_block
@@ -270,7 +270,6 @@ def mb(n):
     return f"{n / 1e6:.1f} MB"
 
 
-fork_installer = release.get("forkInstaller") or release["installer"]
 bridge_row = ""
 bridge_note = ""
 if successor_file:
@@ -285,7 +284,7 @@ Release `{a.tag}`, built from commit `{a.commit}`{(' by ' + a.run_url) if a.run_
 
 | Asset | Size | SHA-256 |
 |---|---|---|
-| `MCLA-Setup.exe` | {mb(fork_installer['size'])} | `{fork_installer['sha256']}` |
+| `MCLA-Setup.exe` | {mb(release['installer']['size'])} | `{release['installer']['sha256']}` |
 {bridge_row}| `{launcher_zip.name}` | {mb(release['launcher']['size'])} | `{release['launcher']['sha256']}` |
 | `{bundle_zip.name}` | {mb(release['sdkBundle']['size'])} | `{release['sdkBundle']['sha256']}` |
 | `{source_archive.name}` | {mb(release['sdkSource']['size'])} | `{release['sdkSource']['sha256']}` |

@@ -87,13 +87,14 @@ function Get-SuccessorFile($Pinned, [string]$Into, [string]$Source = "") {
     } finally { $ProgressPreference = $oldProgress }
 }
 
-# Starts a program in a window of its own that does not end with this process or its job (the launcher's job object kills what its build started when the launcher
-# closes): the WMI service starts it. Falls back to the shell, which is outside the pipes the launcher reads the build's output from. Returns a process id, or 0.
+# Quotes one Windows command-line argument, escaping quotes and trailing backslashes.
 function Quote-SuccessorArgument([string]$Value) {
     # Windows command-line parsing treats backslashes before a quote specially.
     return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 }
 
+# Starts a program in a window of its own that does not end with this process or its job (the launcher's job object kills what its build started when the launcher
+# closes): the WMI service starts it. Falls back to the shell, which is outside the pipes the launcher reads the build's output from. Returns a process id, or 0.
 function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory) {
     $line = Quote-SuccessorArgument $Exe
     foreach ($argument in $Arguments) { $line += ' ' + (Quote-SuccessorArgument $argument) }
