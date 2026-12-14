@@ -66,6 +66,8 @@ sealed class LauncherApp : Component
         // Loading the settings also moves an older launcher's choices into
         // mcla.toml, once, so it comes before the file is read.
         var initialSettings = UseMemo(LauncherSettings.Load, Array.Empty<object>());
+        var successorConfig = Path.Combine(AppContext.BaseDirectory, "successor.json");
+        var successorEnabled = UseMemo(() => SuccessorBanner.Enabled(successorConfig), Array.Empty<object>());
         var (settings, updateSettings) = UseReducer(initialSettings, threadSafe: true);
         var settingsRef = UseRef(initialSettings);
         settingsRef.Current = settings;
@@ -551,6 +553,7 @@ sealed class LauncherApp : Component
 
         UseEffect(() =>
         {
+            if (!successorEnabled) return () => { };
             var cts = new CancellationTokenSource();
             _ = Task.Run(async () =>
             {
@@ -567,7 +570,7 @@ sealed class LauncherApp : Component
                 catch (OperationCanceledException) { }
             });
             return () => cts.Cancel();
-        }, Array.Empty<object>());
+        }, new object[] { successorEnabled });
 
         UseEffect(() =>
         {
@@ -786,8 +789,7 @@ sealed class LauncherApp : Component
 
         Element? SuccessorBar()
         {
-            var config = Path.Combine(AppContext.BaseDirectory, "successor.json");
-            if (hideSuccessor || !SuccessorBanner.Enabled(config)) return null;
+            if (hideSuccessor || !successorEnabled) return null;
             var moved = movedLauncher;
             return (InfoBar(moved == null ? "Move to LARecomp" : "You've moved to LARecomp",
                 moved == null ? "LARecomp continues this project. Your save, achievements and language come with you."
@@ -796,29 +798,37 @@ sealed class LauncherApp : Component
                 IsOpen = true,
                 IsClosable = true,
                 OnClosed = () => setHideSuccessor(true),
-                ActionButtonContent = moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp",
+                ActionButton = Button(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp").IsEnabled(!moving),
                 OnActionButtonClick = async () =>
                 {
-                    if (moving) return;
-                    if (moved != null)
-                    {
-                        try { Process.Start(new ProcessStartInfo(moved) { UseShellExecute = true }); }
-                        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
-                        { setNotice($"Couldn't open LARecomp: {ex.Message}"); }
-                        return;
-                    }
-                    setMoving(true);
                     try
                     {
+                        if (moving) return;
+                        if (moved != null)
+                        {
+                            Process.Start(new ProcessStartInfo(moved) { UseShellExecute = true });
+                            return;
+                        }
+                        setMoving(true);
                         var host = PowerShellHost.Require();
                         var result = await Proc.RunAsync(host.FileName,
                             ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
                              "-Repo", Paths.Repo, "-LauncherFolder", Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)], TimeSpan.FromMinutes(10));
-                        setNotice(result.ExitCode == 0 ? "LARecomp setup is open." : $"Couldn't open LARecomp setup. {result.Error}");
+                        var message = string.IsNullOrWhiteSpace(result.Error) ? "The setup did not open. Try again." : result.Error.Trim();
+                        setNotice(result.ExitCode == 0 ? "LARecomp setup is open." : $"Couldn't open LARecomp setup. {message}");
                     }
-                    catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or SetupException)
-                    { setNotice($"Couldn't open LARecomp setup: {ex.Message}"); }
-                    finally { setMoving(false); }
+                    catch (Exception)
+                    {
+                        setNotice(moved == null ? "Couldn't open LARecomp setup. Try again." : "Couldn't open LARecomp. Try again.");
+                    }
+                    finally
+                    {
+                        if (moved == null && !moving)
+                        {
+                            try { setMoving(false); }
+                            catch (Exception) { setNotice("Couldn't finish the move. Try again."); }
+                        }
+                    }
                 },
             }).Severity(InfoBarSeverity.Informational);
         }
