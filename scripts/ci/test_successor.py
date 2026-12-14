@@ -73,7 +73,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- successor_entries
     installer, successor = cilib.successor_entries(cilib.read_successor(config()), setup, {"asset": "MCLA-Setup.exe"}, "RenanQueiroz/mcla-recomp", "v0.4.0")
-    check("the installer entry is the successor's setup", installer["asset"] == "LARecompLauncher.exe" and installer["sha256"] == sha and installer["size"] == size and installer["successor"] is True)
+    check("the installer entry remains the fork setup", installer["asset"] == "MCLA-Setup.exe")
+    check("the successor entry pins the setup", successor["setup"]["asset"] == "LARecompLauncher.exe" and successor["setup"]["sha256"] == sha and successor["setup"]["size"] == size)
     check("it has the fields the older launchers read (asset, sha256, size)", all(k in installer for k in ("asset", "sha256", "size")))
     check("the successor block lists the fork's own release as the last address", successor["setup"]["urls"][-1] == "https://github.com/RenanQueiroz/mcla-recomp/releases/download/v0.4.0/LARecompLauncher.exe"
           and successor["setup"]["urls"][0] == url)

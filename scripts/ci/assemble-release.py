@@ -11,9 +11,7 @@ r"""Writes the files of a draft release that are not built, from the built ones:
                    SHA-256 and size, and what its payload header says (version, tag, commit, the launcher's files).
                    "commit" is the commit the release was built from: the tag, once it exists, has to
                    point at it (the wizard checks that).
-                   The BRIDGE release (--successor-setup, launcher/successor.json "enabled": true) is the last release of the fork: "installer" is then LARecomp's setup (the file
-                   launcher/successor.json pins by SHA-256 and size; the older launchers update themselves by running that asset with --update --dir <folder>, and it understands
-                   it), "forkInstaller" is MCLA-Setup.exe, and "successor" says what comes over (the save, the achievements, the language). See scripts/ci/README.md "The bridge release".
+                   The bridge release includes the pinned LARecomp setup and a successor block. The fork's installer remains the self-update asset.
   NOTICES.txt      the licences and notices of what the release's assets hold
   SHA256SUMS       the SHA-256 of every asset (MCLA-Setup.exe, the three archives, release.json, NOTICES.txt)
   release-notes.md the text of the draft release
@@ -220,14 +218,12 @@ release = {
     "shaderPack": shader_pack,
 }
 
-# --- the bridge release: LARecomp's setup is the "installer" the older fork launchers run to update themselves
+# --- the bridge release: keep the fork installer so existing launchers receive the banner
 if successor_config:
     try:
-        successor_installer, successor_block = cilib.successor_entries(successor_config, successor_file, release["installer"], a.repository, a.tag)
+        fork_installer, successor_block = cilib.successor_entries(successor_config, successor_file, release["installer"], a.repository, a.tag)
     except ValueError as e:
         sys.exit(f"assemble-release: {e}")
-    release["forkInstaller"] = release["installer"]
-    release["installer"] = successor_installer
     release["successor"] = successor_block
 
 # --- notices
@@ -278,9 +274,9 @@ fork_installer = release.get("forkInstaller") or release["installer"]
 bridge_row = ""
 bridge_note = ""
 if successor_file:
-    bridge_row = f"| `{successor_file.name}` | {mb(release['installer']['size'])} | `{release['installer']['sha256']}` |\n"
+    bridge_row = f"| `{successor_file.name}` | {mb(successor_block['setup']['size'])} | `{successor_block['setup']['sha256']}` |\n"
     bridge_note = (f"**The bridge release.** This is the last release of this project: the game goes on as {successor_config['name']}. `{successor_file.name}` is {successor_config['name']}'s setup "
-                   "(SHA-256 above, the one `launcher/successor.json` pins), the file the older launchers run when they update themselves: it asks once, then brings the save, the achievements "
+                   "(SHA-256 above, the one `launcher/successor.json` pins), the file offered by the updated launcher: it brings the save, the achievements "
                    "(merged) and the language over and leaves this version installed. Nothing else of the settings comes over: it starts from its own defaults.\n\n")
 
 

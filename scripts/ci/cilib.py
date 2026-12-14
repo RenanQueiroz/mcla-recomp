@@ -129,9 +129,7 @@ def read_successor(path):
 
 
 def successor_entries(config, setup_file, fork_installer, fork_repository, fork_tag):
-    """What release.json says about the bridge: ("installer", "successor"). The old fork launchers read "installer" to update themselves (SelfUpdate.HandOver: download that asset,
-    check its SHA-256 and size, run it with --update --wait-pid <pid> --dir <folder>); in the bridge release it is LARecomp's setup, which understands those arguments. The fork's own
-    MCLA-Setup.exe stays in the release as "forkInstaller". The file must be exactly the pinned one."""
+    """Validate the pinned setup and retain the fork installer for launcher updates."""
     f = pathlib.Path(setup_file)
     if f.name != config["asset"]:
         raise ValueError(f"the successor's setup is named {f.name}, successor.json says {config['asset']}")
@@ -139,17 +137,6 @@ def successor_entries(config, setup_file, fork_installer, fork_repository, fork_
     sha = sha256_file(f)
     if size != config["size"] or sha != config["sha256"]:
         raise ValueError(f"{f.name} is {sha} ({size} bytes), not the pinned {config['sha256']} ({config['size']} bytes)")
-    installer = {
-        "asset": f.name,
-        "sha256": sha,
-        "size": size,
-        "version": config["tag"],
-        "successor": True,
-        "usage": (f"In the bridge release this is {config['name']}'s setup, not MCLA-Setup.exe. A fork launcher that updates itself downloads it, checks its SHA-256 and runs it with: "
-                  "--update --wait-pid <the launcher's process id> --dir <the launcher's folder>, or --import-pointer <install.json>. It then brings the save, the achievements and the language "
-                  "over and leaves this version installed (it is only read)."),
-        "unsigned": True,
-    }
     successor = {
         "name": config["name"],
         "page": config["page"],
@@ -158,4 +145,4 @@ def successor_entries(config, setup_file, fork_installer, fork_repository, fork_
         "carries": ["the saved game", "the achievements (merged, the earlier unlock time wins)", "the game's language"],
         "keeps": "this version stays installed and works until it is removed from the new launcher's page",
     }
-    return installer, successor
+    return fork_installer, successor
