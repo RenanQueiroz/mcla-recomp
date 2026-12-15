@@ -805,6 +805,7 @@ sealed class LauncherApp : Component
                     return;
                 }
                 setMoving(true);
+                setNotice(null);
                 var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
                 if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
                 var host = PowerShellHost.Require();
@@ -812,7 +813,7 @@ sealed class LauncherApp : Component
                     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
                      "-Repo", Paths.Repo, "-LauncherFolder", Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)], TimeSpan.FromMinutes(10));
                 var message = string.IsNullOrWhiteSpace(result.Error) ? "The setup did not open. Try again." : result.Error.Trim();
-                setNotice(result.ExitCode == 0 ? "LARecomp setup is open." : $"Couldn't open LARecomp setup. {message}");
+                if (result.ExitCode != 0) setNotice($"Couldn't open LARecomp setup. {message}");
             }
             catch (Exception)
             {
@@ -830,13 +831,13 @@ sealed class LauncherApp : Component
 
         Element? SuccessorBar()
         {
-            if (hideSuccessor || !successorEnabled) return null;
+            if (!successorEnabled) return null;
             var moved = movedLauncher;
             return (InfoBar(moved == null ? "Move to LARecomp" : "You've moved to LARecomp",
                 moved == null ? "LARecomp continues this project. Your save, achievements and language come with you."
                               : "Your move is complete. You can open LARecomp here.") with
             {
-                IsOpen = true,
+                IsOpen = !hideSuccessor,
                 IsClosable = true,
                 OnClosed = () => setHideSuccessor(true),
                 Content = Button(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp",
