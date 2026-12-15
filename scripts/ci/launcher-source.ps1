@@ -1,3 +1,4 @@
+param([string]$RepoPath = "")
 # The source paths represented by the launcher's shipped folder. Keep this list
 # tied to the project file: source under src, the build script, and every linked
 # file copied or compiled outside src.
@@ -43,3 +44,5 @@ function Get-LauncherSourceCommit([string]$RepoPath) {
     if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "git log could not name the commit of the launcher's source (a shallow clone?)" }
     return [string]$commit
 }
+
+if ($MyInvocation.InvocationName -ne '.' -and $RepoPath) { Get-LauncherSourceCommit $RepoPath }

@@ -621,9 +621,22 @@ static class Repo
         if (File.Exists(Paths.SourceCommitFile))
         {
             var builtFrom = File.ReadAllText(Paths.SourceCommitFile).Trim();
-            var latest = (await Proc.RunAsync("git", ["-C", Paths.LauncherDir, "log", "-1", "--format=%H", "--", "src", "build-launcher.ps1"],
-                                              TimeSpan.FromSeconds(60))).Output.Trim();
-            launcherOutdated = latest.Length > 0 && builtFrom != latest;
+            var sourceScript = Path.Combine(Paths.Repo, "scripts", "ci", "launcher-source.ps1");
+            // An updated launcher can be newer than the checkout. Do not offer to rebuild it from older sources.
+            if (File.Exists(sourceScript) && (await Git("merge-base", "--is-ancestor", builtFrom, "HEAD")).ExitCode == 0)
+            {
+                try
+                {
+                    var result = await Proc.RunAsync(PowerShellHost.Require().FileName,
+                        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", sourceScript, "-RepoPath", Paths.Repo], TimeSpan.FromSeconds(60));
+                    var latest = result.Output.Trim();
+                    launcherOutdated = result.ExitCode == 0 && latest.Length > 0 && builtFrom != latest;
+                }
+                catch (Exception ex) when (ex is Setup.SetupException or IOException or TimeoutException or System.ComponentModel.Win32Exception)
+                {
+                    Debug.WriteLine($"launcher source check: {ex.Message}");
+                }
+            }
         }
 
         // build-game.ps1 writes the commit it built once a build succeeds. No

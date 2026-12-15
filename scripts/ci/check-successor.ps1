@@ -60,6 +60,8 @@ $sourceBefore = Get-LauncherSourceCommit -RepoPath $sourceRepo
 $successorChange = (& git.exe -C $sourceRepo rev-parse HEAD).Trim()
 $sourceAfterSuccessor = Get-LauncherSourceCommit -RepoPath $sourceRepo
 Check "successor.json changes launcher sourceCommit" ($sourceAfterSuccessor -eq $successorChange) "got $sourceAfterSuccessor, expected $successorChange"
+$directSource = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $sourceRepo 'scripts\ci\launcher-source.ps1') -RepoPath $sourceRepo | Select-Object -Last 1)
+Check "the launcher can run the same source-commit check" ($LASTEXITCODE -eq 0 -and $directSource -eq $successorChange) "got $directSource, expected $successorChange"
 [IO.File]::AppendAllText((Join-Path $sourceRepo "launcher\src\Source.cs"), "// changed`n")
 & git.exe -C $sourceRepo add -A
 & git.exe -C $sourceRepo -c user.name=check -c user.email=check@localhost commit -q -m "change launcher source" 2>$null
