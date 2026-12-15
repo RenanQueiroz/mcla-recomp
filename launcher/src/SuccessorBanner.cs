@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace MclaLauncher;
@@ -6,6 +7,13 @@ namespace MclaLauncher;
 // Reads the hand-over's own record; the offer marker only says setup started.
 static class SuccessorBanner
 {
+    static readonly Regex SetupProcessLine = new(@"(?m)^LARecomp setup process id: ([1-9][0-9]*)\s*$", RegexOptions.CultureInvariant);
+
+    internal static string? SetupStatusMessage(bool processRunning) => processRunning ? "LARecomp setup is open." : null;
+
+    internal static int? SetupProcessId(string output) =>
+        SetupProcessLine.Match(output) is { Success: true } match && int.TryParse(match.Groups[1].Value, out var pid) ? pid : null;
+
     public static bool Enabled(string config)
     {
         try

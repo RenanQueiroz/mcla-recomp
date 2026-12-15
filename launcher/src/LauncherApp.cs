@@ -113,6 +113,8 @@ sealed class LauncherApp : Component
         var (confirmExit, setConfirmExit) = UseState(false);
         var (hideSuccessor, setHideSuccessor) = UseState(false);
         var (moving, setMoving) = UseState(false);
+        var (setupOpen, setSetupOpen) = UseState(false);
+        var successorActionRef = UseRef(false);
         var (movedLauncher, setMovedLauncher) = UseState<string?>(null, threadSafe: true);
         var buildRef = UseRef<BuildRun?>(null);
         var exitingRef = UseRef(false);
@@ -575,9 +577,9 @@ sealed class LauncherApp : Component
         // The same in-app capture used by the setup wizard, after each banner state change.
         UseEffect(() =>
         {
-            var state = hideSuccessor ? "hidden" : movedLauncher != null ? "moved" : moving ? "opening" : "offer";
+            var state = hideSuccessor ? "hidden" : movedLauncher != null ? "moved" : setupOpen ? "setup-open" : moving ? "opening" : "offer";
             _ = WizardShots.TakeAsync("banner-" + state);
-        }, hideSuccessor, moving, movedLauncher);
+        }, hideSuccessor, moving, setupOpen, movedLauncher);
 
         UseEffect(() =>
         {
@@ -796,16 +798,19 @@ sealed class LauncherApp : Component
 
         async Task OpenSuccessorAsync()
         {
-            if (moving) return;
+            if (movedLauncher != null)
+            {
+                try { Process.Start(new ProcessStartInfo(movedLauncher) { UseShellExecute = true }); }
+                catch (Exception) { setNotice("Couldn't open LARecomp. Try again."); }
+                return;
+            }
+            if (successorActionRef.Current) return;
+            successorActionRef.Current = true;
+            setMoving(true);
+            setSetupOpen(false);
+            setNotice(null);
             try
             {
-                if (movedLauncher != null)
-                {
-                    Process.Start(new ProcessStartInfo(movedLauncher) { UseShellExecute = true });
-                    return;
-                }
-                setMoving(true);
-                setNotice(null);
                 var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
                 if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
                 var host = PowerShellHost.Require();
@@ -813,28 +818,41 @@ sealed class LauncherApp : Component
                     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
                      "-Repo", Paths.Repo, "-LauncherFolder", Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)], TimeSpan.FromMinutes(10));
                 var message = string.IsNullOrWhiteSpace(result.Error) ? "The setup did not open. Try again." : result.Error.Trim();
-                if (result.ExitCode != 0) setNotice($"Couldn't open LARecomp setup. {message}");
+                var processId = SuccessorBanner.SetupProcessId(result.Output);
+                if (result.ExitCode != 0 || processId == null)
+                {
+                    setNotice($"Couldn't open LARecomp setup. {message}");
+                    return;
+                }
+                setSetupOpen(true);
+                try
+                {
+                    using var setup = Process.GetProcessById(processId.Value);
+                    await setup.WaitForExitAsync();
+                }
+                catch (ArgumentException) { }
             }
             catch (Exception)
             {
-                setNotice(movedLauncher == null ? "Couldn't open LARecomp setup. Try again." : "Couldn't open LARecomp. Try again.");
+                setNotice("Couldn't open LARecomp setup. Try again.");
             }
             finally
             {
-                if (movedLauncher == null && !moving)
-                {
-                    try { setMoving(false); }
-                    catch (Exception) { setNotice("Couldn't finish the move. Try again."); }
-                }
+                setSetupOpen(false);
+                successorActionRef.Current = false;
+                setMoving(false);
             }
         }
 
         Element? SuccessorBar()
         {
             if (!successorEnabled) return null;
-            var moved = movedLauncher;
+            // While the setup process is alive, its information and disabled action
+            // take priority over the newly written migration record. Once it exits,
+            // the normal completed-move state is shown.
+            var moved = moving ? null : movedLauncher;
             return (InfoBar(moved == null ? "Move to LARecomp" : "You've moved to LARecomp",
-                moved == null ? "LARecomp continues this project. Your save, achievements and language come with you."
+                moved == null ? SuccessorBanner.SetupStatusMessage(setupOpen) ?? "LARecomp continues this project. Your save, achievements and language come with you."
                               : "Your move is complete. You can open LARecomp here.") with
             {
                 IsOpen = !hideSuccessor,

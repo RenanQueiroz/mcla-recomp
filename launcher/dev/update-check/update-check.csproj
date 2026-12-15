@@ -18,6 +18,7 @@
     <!-- SelfUpdate.cs downloads through the launcher's network code. -->
     <Compile Include="..\..\src\Net.cs" />
     <Compile Include="..\..\src\SuccessorBanner.cs" />
+    <Compile Include="..\..\src\LauncherSourceCheck.cs" />
   </ItemGroup>
 
 </Project>

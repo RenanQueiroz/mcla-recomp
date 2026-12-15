@@ -140,7 +140,7 @@ function Invoke-SuccessorHandOver {
         [string]$LauncherFolder = "",    # the folder of the fork's launcher, when the caller knows it
         [string]$ConfigPath = ""         # the config bundled with the launcher, when the checkout has not been updated yet
     )
-    $outcome = { param($status, $message, $where = "") [pscustomobject]@{ Status = $status; Message = $message; Path = $where } }
+    $outcome = { param($status, $message, $where = "", $processId = 0) [pscustomobject]@{ Status = $status; Message = $message; Path = $where; ProcessId = [int]$processId } }
     try {
         if ($env:MCLA_NO_SUCCESSOR -eq "1") { return (& $outcome "none" "") }
         if (-not $ConfigPath) { $ConfigPath = Join-Path $Repo "launcher\successor.json" }
@@ -189,7 +189,7 @@ function Invoke-SuccessorHandOver {
         $message = "The setup of $($config.Name) is open in its own window. Your save, achievements and language come with you; this version stays installed until you remove it from there."
         Write-Host $message
         Write-Host "Windows may say it protected your PC (the file is not signed yet): choose More info, then Run anyway."
-        return (& $outcome "offered" $message $file)
+        return (& $outcome "offered" $message $file $pidStarted)
     } catch {
         $message = "The hand-over to LARecomp could not be done ($($_.Exception.Message)). Nothing was changed: this version keeps working."
         Write-Host $message

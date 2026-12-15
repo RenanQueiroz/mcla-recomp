@@ -623,14 +623,14 @@ static class Repo
             var builtFrom = File.ReadAllText(Paths.SourceCommitFile).Trim();
             var sourceScript = Path.Combine(Paths.Repo, "scripts", "ci", "launcher-source.ps1");
             // An updated launcher can be newer than the checkout. Do not offer to rebuild it from older sources.
-            if (File.Exists(sourceScript) && (await Git("merge-base", "--is-ancestor", builtFrom, "HEAD")).ExitCode == 0)
+            var ancestor = File.Exists(sourceScript) ? await Git("merge-base", "--is-ancestor", builtFrom, "HEAD") : new ProcResult(1, "", "");
+            if (File.Exists(sourceScript) && ancestor.ExitCode == 0)
             {
                 try
                 {
                     var result = await Proc.RunAsync(PowerShellHost.Require().FileName,
                         ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", sourceScript, "-RepoPath", Paths.Repo], TimeSpan.FromSeconds(60));
-                    var latest = result.Output.Trim();
-                    launcherOutdated = result.ExitCode == 0 && latest.Length > 0 && builtFrom != latest;
+                    launcherOutdated = LauncherSourceCheck.IsOutdated(builtFrom, ancestor.ExitCode, result.ExitCode, result.Output);
                 }
                 catch (Exception ex) when (ex is Setup.SetupException or IOException or TimeoutException or System.ComponentModel.Win32Exception)
                 {
