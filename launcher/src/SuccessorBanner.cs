@@ -16,7 +16,15 @@ static class SuccessorBanner
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return false; }
     }
 
-    public static string? RememberedInstall()
+    public static string? RememberedInstall() => RememberedInstall(Environment.GetEnvironmentVariable, ReadRememberedInstall);
+
+    // A test can point both the record lookup and setup at a disposable install.
+    internal static string? RememberedInstall(Func<string, string?> environment, Func<string?> readRegistry) =>
+        environment("MCLA_DEV_SUCCESSOR_INSTALL") is { Length: > 0 } path ? path : readRegistry();
+
+    internal static int OpeningDelay(string? value) => int.TryParse(value, out var seconds) ? Math.Clamp(seconds, 0, 10) : 0;
+
+    static string? ReadRememberedInstall()
     {
         try { using var key = Registry.CurrentUser.OpenSubKey(@"Software\LARecomp\Launcher"); return key?.GetValue("InstallPath") as string; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }

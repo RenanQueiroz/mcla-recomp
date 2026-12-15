@@ -69,6 +69,10 @@ static class Program
     {
         Section("successor banner state");
         var root = Dir("banner");
+        Check(SuccessorBanner.RememberedInstall(_ => null, () => "remembered") == "remembered", "normal lookup reads the registry");
+        Check(SuccessorBanner.RememberedInstall(_ => "scratch", () => throw new Exception("registry was read")) == "scratch", "test install bypasses the registry");
+        Check(SuccessorBanner.OpeningDelay(null) == 0 && SuccessorBanner.OpeningDelay("bad") == 0 &&
+              SuccessorBanner.OpeningDelay("-1") == 0 && SuccessorBanner.OpeningDelay("99") == 10, "test delay is bounded and normally off");
         var config = Path.Combine(root, "successor.json");
         Check(!SuccessorBanner.Enabled(config), "missing configuration hides the banner");
         File.WriteAllText(config, "{\"enabled\":false}");

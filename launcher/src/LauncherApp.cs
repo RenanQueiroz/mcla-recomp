@@ -572,6 +572,13 @@ sealed class LauncherApp : Component
             return () => cts.Cancel();
         }, Array.Empty<object>());
 
+        // The same in-app capture used by the setup wizard, after each banner state change.
+        UseEffect(() =>
+        {
+            var state = hideSuccessor ? "hidden" : movedLauncher != null ? "moved" : moving ? "opening" : "offer";
+            _ = WizardShots.TakeAsync("banner-" + state);
+        }, hideSuccessor, moving, movedLauncher);
+
         UseEffect(() =>
         {
             try { settings.Save(); }
@@ -798,6 +805,8 @@ sealed class LauncherApp : Component
                     return;
                 }
                 setMoving(true);
+                var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
+                if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
                 var host = PowerShellHost.Require();
                 var result = await Proc.RunAsync(host.FileName,
                     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
@@ -1297,7 +1306,7 @@ sealed class LauncherApp : Component
             },
         };
 
-        return Grid(
+        var root = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Auto],
             Header().Grid(row: 0),
@@ -1307,5 +1316,6 @@ sealed class LauncherApp : Component
             Actions().Grid(row: 4),
             exitDialog
         ).Padding(24);
+        return DevOptions.Current.ShotsDir != null ? root.Background(Theme.Ref("SolidBackgroundFillColorBaseBrush")) : root;
     }
 }
