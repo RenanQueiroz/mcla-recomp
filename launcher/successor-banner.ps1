@@ -4,5 +4,6 @@ param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Launch
 $extra = @()
 # An isolated development run can name its disposable install without changing the registry.
 if ($env:MCLA_DEV_SUCCESSOR_INSTALL) { $extra = @("--install", $env:MCLA_DEV_SUCCESSOR_INSTALL) }
+if ($env:MCLA_DEV_SUCCESSOR_ROOT) { $extra += @("--fork-test-root", $env:MCLA_DEV_SUCCESSOR_ROOT) }
 $result = Invoke-SuccessorHandOver -Repo $Repo -LauncherFolder $LauncherFolder -ConfigPath (Join-Path $PSScriptRoot "successor.json") -SetupArguments $extra -Force
 if ($result.Status -ne "offered") { [Console]::Error.WriteLine($result.Message); exit 1 }
