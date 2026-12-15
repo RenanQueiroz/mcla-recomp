@@ -841,7 +841,7 @@ sealed class LauncherApp : Component
                 OnClosed = () => setHideSuccessor(true),
                 Content = Button(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp",
                     () => _ = OpenSuccessorAsync()).AccentButton().IsEnabled(!moving)
-                    .AutomationName(moved == null ? "Move to LARecomp" : "Open LARecomp"),
+                    .AutomationName(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp"),
             }).Severity(InfoBarSeverity.Informational);
         }
 
