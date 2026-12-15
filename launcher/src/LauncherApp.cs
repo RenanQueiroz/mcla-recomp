@@ -68,6 +68,8 @@ sealed class LauncherApp : Component
         var initialSettings = UseMemo(LauncherSettings.Load, Array.Empty<object>());
         var successorConfig = Path.Combine(AppContext.BaseDirectory, "successor.json");
         var successorEnabled = UseMemo(() => SuccessorBanner.Enabled(successorConfig), Array.Empty<object>());
+        var startupSetupProcessId = UseMemo(() => successorEnabled
+            ? SuccessorBanner.FindRunningBridgeSetup(Paths.Repo, AppContext.BaseDirectory) : null, Array.Empty<object>());
         var (settings, updateSettings) = UseReducer(initialSettings, threadSafe: true);
         var settingsRef = UseRef(initialSettings);
         settingsRef.Current = settings;
@@ -112,9 +114,9 @@ sealed class LauncherApp : Component
         var (nameDraft, setNameDraft) = UseState<string?>(null);
         var (confirmExit, setConfirmExit) = UseState(false);
         var (hideSuccessor, setHideSuccessor) = UseState(false);
-        var (moving, setMoving) = UseState(false);
-        var (setupOpen, setSetupOpen) = UseState(false);
-        var successorActionRef = UseRef(false);
+        var (moving, setMoving) = UseState(startupSetupProcessId != null);
+        var (setupOpen, setSetupOpen) = UseState(startupSetupProcessId != null);
+        var successorActionRef = UseRef(startupSetupProcessId != null);
         var (movedLauncher, setMovedLauncher) = UseState<string?>(null, threadSafe: true);
         var buildRef = UseRef<BuildRun?>(null);
         var exitingRef = UseRef(false);
@@ -146,6 +148,27 @@ sealed class LauncherApp : Component
             finally
             {
                 setChecking(false);
+            }
+        }
+
+        async Task TrackExistingSetupAsync(int processId)
+        {
+            var canClearSetupState = false;
+            try
+            {
+                using var setup = Process.GetProcessById(processId);
+                canClearSetupState = await SuccessorBanner.WaitForSetupExitAsync(
+                    () => setup.WaitForExitAsync(), () => setup.HasExited,
+                    ex => Debug.WriteLine($"successor setup wait: {ex.Message}"));
+            }
+            catch (ArgumentException) { canClearSetupState = true; }
+            catch (Exception ex) { Debug.WriteLine($"successor setup tracking: {ex.Message}"); }
+
+            if (canClearSetupState)
+            {
+                setSetupOpen(false);
+                successorActionRef.Current = false;
+                setMoving(false);
             }
         }
 
@@ -555,6 +578,12 @@ sealed class LauncherApp : Component
 
         UseEffect(() =>
         {
+            if (startupSetupProcessId is int processId) _ = TrackExistingSetupAsync(processId);
+            return () => { };
+        }, Array.Empty<object>());
+
+        UseEffect(() =>
+        {
             if (!successorEnabled) return () => { };
             var cts = new CancellationTokenSource();
             _ = Task.Run(async () =>
@@ -809,6 +838,7 @@ sealed class LauncherApp : Component
             setMoving(true);
             setSetupOpen(false);
             setNotice(null);
+            var preserveSetupState = false;
             try
             {
                 var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
@@ -825,12 +855,36 @@ sealed class LauncherApp : Component
                     return;
                 }
                 setSetupOpen(true);
+                Process? setup = null;
                 try
                 {
-                    using var setup = Process.GetProcessById(processId.Value);
-                    await setup.WaitForExitAsync();
+                    setup = Process.GetProcessById(processId.Value);
                 }
                 catch (ArgumentException) { }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"successor setup process lookup: {ex.Message}");
+                    preserveSetupState = true;
+                    return;
+                }
+                if (setup == null) return;
+                using (setup)
+                {
+                    try
+                    {
+                        var exited = await SuccessorBanner.WaitForSetupExitAsync(
+                            () => setup.WaitForExitAsync(), () => setup.HasExited,
+                            ex => Debug.WriteLine($"successor setup wait: {ex.Message}"));
+                        preserveSetupState = !exited;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Setup has opened. Keep the action locked if tracking fails; do not
+                        // turn a wait problem into a false message that setup failed to open.
+                        Debug.WriteLine($"successor setup wait: {ex.Message}");
+                        preserveSetupState = true;
+                    }
+                }
             }
             catch (Exception)
             {
@@ -838,9 +892,12 @@ sealed class LauncherApp : Component
             }
             finally
             {
-                setSetupOpen(false);
-                successorActionRef.Current = false;
-                setMoving(false);
+                if (!preserveSetupState)
+                {
+                    setSetupOpen(false);
+                    successorActionRef.Current = false;
+                    setMoving(false);
+                }
             }
         }
 
@@ -851,6 +908,7 @@ sealed class LauncherApp : Component
             // take priority over the newly written migration record. Once it exits,
             // the normal completed-move state is shown.
             var moved = moving ? null : movedLauncher;
+            var actionLabel = SuccessorBanner.ActionLabel(moving, setupOpen, moved != null);
             return (InfoBar(moved == null ? "Move to LARecomp" : "You've moved to LARecomp",
                 moved == null ? SuccessorBanner.SetupStatusMessage(setupOpen) ?? "LARecomp continues this project. Your save, achievements and language come with you."
                               : "Your move is complete. You can open LARecomp here.") with
@@ -858,9 +916,9 @@ sealed class LauncherApp : Component
                 IsOpen = !hideSuccessor,
                 IsClosable = true,
                 OnClosed = () => setHideSuccessor(true),
-                Content = Button(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp",
+                Content = Button(actionLabel,
                     () => _ = OpenSuccessorAsync()).AccentButton().IsEnabled(!moving)
-                    .AutomationName(moved == null ? (moving ? "Opening..." : "Move to LARecomp") : "Open LARecomp"),
+                    .AutomationName(actionLabel),
             }).Severity(InfoBarSeverity.Informational);
         }
 

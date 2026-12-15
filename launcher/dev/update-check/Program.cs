@@ -96,9 +96,25 @@ static class Program
         Check(SuccessorBanner.MovedLauncher(install, repo) == null, "partial move is not reported done");
         File.WriteAllText(record, "broken");
         Check(SuccessorBanner.MovedLauncher(install, repo) == null, "damaged migration record is ignored");
+        Check(SuccessorBanner.ActionLabel(false, false, false) == "Move to LARecomp", "the banner action uses the move label before hand-over");
+        Check(SuccessorBanner.ActionLabel(true, false, false) == "Opening...", "the banner action says opening only before setup appears");
+        Check(SuccessorBanner.ActionLabel(true, true, false) == "Move to LARecomp", "the disabled action keeps its move label while setup is open");
+        Check(SuccessorBanner.ActionLabel(true, true, true) == "Open LARecomp", "the moved banner action opens LARecomp");
         Check(SuccessorBanner.SetupStatusMessage(true) == "LARecomp setup is open." && SuccessorBanner.SetupStatusMessage(false) == null, "an open setup has a plain information line");
         Check(SuccessorBanner.SetupProcessId("checked file\r\nLARecomp setup process id: 1234\r\n") == 1234, "the launcher can follow the setup process");
         Check(SuccessorBanner.SetupProcessId("prefix LARecomp setup process id: 1234") == null, "a process id is accepted only as a complete output line");
+        var setupImage = Path.Combine(Path.GetTempPath(), "LARecompLauncher", "hash", "LARecompLauncher.exe");
+        var setupFolder = Path.Combine(Path.GetTempPath(), "fork checkout", "launcher", "app");
+        var setupCommand = $"\"{setupImage}\" --migrate-from-fork \"{repo}\" --launcher-folder \"{setupFolder}\"";
+        Check(SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand, repo, setupFolder), "a running migration setup matches its image and fork arguments");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage + ".old", setupCommand, repo, setupFolder), "another LARecomp image is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace("--migrate-from-fork", "--migrate-from-fork-extra"), repo, setupFolder), "a longer migration option is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(repo, repo + "-other"), repo, setupFolder), "another fork path is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(setupFolder, setupFolder + "-other"), repo, setupFolder), "another launcher folder is not this setup");
+        var waitReported = false;
+        var waitTracked = SuccessorBanner.WaitForSetupExitAsync(
+            () => Task.FromException(new InvalidOperationException("wait failed")), () => true, _ => waitReported = true).GetAwaiter().GetResult();
+        Check(waitTracked && waitReported, "a wait error after setup opens is tracked without becoming an open failure");
         var source = new string('a', 40);
         var newer = new string('b', 40);
         Check(LauncherSourceCheck.IsOutdated(source, 0, 0, "  " + newer + "\r\n"), "a newer parsed launcher-source commit is offered when the built commit is an ancestor");
