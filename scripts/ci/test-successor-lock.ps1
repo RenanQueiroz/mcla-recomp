@@ -81,6 +81,38 @@ try {
     $startCount = @(Get-ChildItem -LiteralPath $starts -File).Count
     if ($startCount -ne 1) { throw "Expected one setup start under the per-install lock; observed $startCount." }
     Write-Host 'PASS concurrent banner and build-hook starts serialize and adopt the already-open setup'
+
+    $deadRoot = Join-Path $Root 'dead-holder'
+    New-Item -ItemType Directory -Path $deadRoot | Out-Null
+    $holderPath = Join-Path $deadRoot 'holder.ps1'
+    $holderReady = Join-Path $deadRoot 'ready'
+    $holderScript = @'
+param([string]$MutexName, [string]$Ready)
+$mutex = [Threading.Mutex]::new($false, $MutexName)
+[void]$mutex.WaitOne()
+[IO.File]::WriteAllText($Ready, 'held')
+'@
+    [IO.File]::WriteAllText($holderPath, $holderScript, [Text.UTF8Encoding]::new($false))
+    $deadLockRoot = Join-Path $deadRoot 'install'
+    $mutexName = Get-SuccessorStartMutexName $deadLockRoot
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $holderPath, '-MutexName', $mutexName, '-Ready', $holderReady)
+    $argumentLine = ($arguments | ForEach-Object { Quote-SuccessorArgument ([string]$_) }) -join ' '
+    $holder = Start-Process -FilePath $powershell -ArgumentList $argumentLine -PassThru -WindowStyle Hidden
+    try {
+        $readyWait = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $holderReady) -and $readyWait.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 20 }
+        if (!(Test-Path -LiteralPath $holderReady)) { throw 'The dead-holder process did not take its mutex.' }
+        if (!$holder.WaitForExit(10000)) { throw 'The mutex holder did not exit.' }
+        function Find-SuccessorBridgeSetup([string]$Exe, [string]$InstallRoot) {
+            return [pscustomobject]@{ Succeeded = $true; ProcessId = $null }
+        }
+        function Start-SuccessorProcess([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory) { return 9901 }
+        $recovered = Start-SuccessorDetached 'C:\bridge\LARecompLauncher.exe' @('--migrate-from-fork', $deadLockRoot) 'C:\bridge' $deadLockRoot
+        if (!$recovered.Succeeded -or $recovered.ProcessId -ne 9901) { throw "The next Windows PowerShell caller did not recover the abandoned mutex: $($recovered.Error)" }
+        Write-Host 'PASS Windows PowerShell 5.1 recovers a start lock abandoned by an exited holder'
+    } finally {
+        try { if (!$holder.HasExited) { Stop-Process -Id $holder.Id -Force } } catch { }
+    }
 } finally {
     foreach ($process in $processes) {
         try { if (!$process.HasExited) { Stop-Process -Id $process.Id -Force } } catch { }

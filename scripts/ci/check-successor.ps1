@@ -21,13 +21,42 @@ function Check([string]$What, [bool]$Ok, [string]$Why = "") {
 
 . (Join-Path $repoRoot "launcher\successor.ps1")
 . (Join-Path $repoRoot "scripts\ci\launcher-source.ps1")
+Check "the successor check uses Windows PowerShell 5.1" ($PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1) "$($PSVersionTable.PSVersion)"
 Check "a launcher folder ending in a backslash stays one argument" ((Quote-SuccessorArgument 'C:\launcher\') -eq '"C:\launcher\\"')
 Check "spaces stay inside the argument" ((Quote-SuccessorArgument 'C:\My Launcher') -eq '"C:\My Launcher"')
 Check "the same install has a stable start lock name" ((Get-SuccessorStartMutexName 'C:\mcla-recomp') -eq (Get-SuccessorStartMutexName 'c:\MCLA-RECOMP\'))
+Check "different installs have different start lock names" ((Get-SuccessorStartMutexName 'C:\mcla-recomp') -ne (Get-SuccessorStartMutexName 'C:\mcla-recomp-copy'))
+Check "successor downloads get distinct temporary files" ((New-SuccessorPartPath 'C:\out\setup.exe') -ne (New-SuccessorPartPath 'C:\out\setup.exe'))
+$matchExe = Join-Path $Root "launcher folder\LARecompLauncher.exe"
+$matchRoot = Join-Path $Root "fork install"
+$matchPrefix = (Quote-SuccessorArgument ([IO.Path]::GetFullPath($matchExe))) + ' ' +
+    (Quote-SuccessorArgument '--migrate-from-fork') + ' ' + (Quote-SuccessorArgument ([IO.Path]::GetFullPath($matchRoot)))
+$matchingRow = [pscustomobject]@{ ProcessId = 417; CommandLine = "$matchPrefix --launcher-folder `"C:\launcher folder`"" }
+$match = Find-SuccessorBridgeSetupInRows @($matchingRow) $matchExe $matchRoot
+Check "the process matcher accepts quoted paths and a trailing argument" ($match.Succeeded -and $match.ProcessId -eq 417) "$($match | ConvertTo-Json -Compress)"
+$otherRootRow = [pscustomobject]@{ ProcessId = 418; CommandLine = $matchPrefix.Replace($matchRoot, (Join-Path $Root 'another install')) }
+$noMatch = Find-SuccessorBridgeSetupInRows @($otherRootRow) $matchExe $matchRoot
+Check "the process matcher rejects another install" ($noMatch.Succeeded -and $null -eq $noMatch.ProcessId)
+$longTokenRow = [pscustomobject]@{ ProcessId = 419; CommandLine = "$matchPrefix`Backup" }
+$noPrefixMatch = Find-SuccessorBridgeSetupInRows @($longTokenRow) $matchExe $matchRoot
+Check "the process matcher rejects a path that only shares a token prefix" ($noPrefixMatch.Succeeded -and $null -eq $noPrefixMatch.ProcessId)
+$exactRow = [pscustomobject]@{ ProcessId = 420; CommandLine = $matchPrefix }
+$exactMatch = Find-SuccessorBridgeSetupInRows @($exactRow) $matchExe $matchRoot
+Check "the process matcher accepts an exact quoted migration command" ($exactMatch.Succeeded -and $exactMatch.ProcessId -eq 420)
+$emptyHashFile = Join-Path $Root 'empty-hash.bin'
+$abcHashFile = Join-Path $Root 'abc-hash.bin'
+[IO.File]::WriteAllBytes($emptyHashFile, [byte[]]@())
+[IO.File]::WriteAllBytes($abcHashFile, [Text.Encoding]::ASCII.GetBytes('abc'))
+Check "the SHA-256 helper matches the empty-file vector" ((Get-FileSha256 $emptyHashFile) -eq 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
+Check "the SHA-256 helper matches the abc vector" ((Get-FileSha256 $abcHashFile) -eq 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
 $lockTestRoot = Join-Path $Root "concurrent-start-check"
 $lockTestOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "test-successor-lock.ps1") -SuccessorScript (Join-Path $repoRoot "launcher\successor.ps1") -Root $lockTestRoot 2>&1)
 $lockTestExit = $LASTEXITCODE
 Check "concurrent hand-overs share the per-install start lock" ($lockTestExit -eq 0) ($lockTestOutput -join " ")
+$messageTestRoot = Join-Path $Root 'message-check'
+$messageTestOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'test-successor-messages.ps1') -SuccessorScript (Join-Path $repoRoot 'launcher\successor.ps1') -Root $messageTestRoot 2>&1)
+$messageTestExit = $LASTEXITCODE
+Check "lookup-warning and lock-timeout messages are exact" ($messageTestExit -eq 0) ($messageTestOutput -join ' ')
 $env:MCLA_SUCCESSOR_SOURCE = ""
 $env:MCLA_NO_SUCCESSOR = ""
 

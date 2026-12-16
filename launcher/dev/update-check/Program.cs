@@ -100,6 +100,10 @@ static class Program
         Check(SuccessorBanner.ActionLabel(true, false, false) == "Opening...", "the banner action says opening only before setup appears");
         Check(SuccessorBanner.ActionLabel(true, true, false) == "Move to LARecomp", "the disabled action keeps its move label while setup is open");
         Check(SuccessorBanner.ActionLabel(true, true, true) == "Open LARecomp", "the moved banner action opens LARecomp");
+        Check(SuccessorBanner.ShouldContinueToHandOver(new(false, null))
+              && SuccessorBanner.ShouldContinueToHandOver(new(true, null))
+              && !SuccessorBanner.ShouldContinueToHandOver(new(true, 731)),
+              "a failed or empty click lookup continues to the script, while a found setup is adopted");
         Check(SuccessorBanner.LearnMoreAutomationName.StartsWith("Learn more", StringComparison.Ordinal), "the Learn more accessible name contains its visible label");
         var setupState = new SuccessorBanner.BridgeSetupState();
         Check(setupState.BeginMove(), "an idle banner can begin a move");
@@ -107,7 +111,24 @@ static class Program
         var duplicateLookup = setupState.TryBeginLookup(out _);
         Check(startedFailureLookup && !duplicateLookup, "only one setup lookup can be in flight");
         var failedDisposition = setupState.Apply(new(failedLookup, new(false, null)), clearWhenMissing: false);
-        Check(failedDisposition == SuccessorBanner.BridgeSetupState.LookupDisposition.Failed && !setupState.ActionBusy && !setupState.Moving && !setupState.SetupOpen, "a failed click lookup releases the move action so it can be tried again");
+        Check(failedDisposition == SuccessorBanner.BridgeSetupState.LookupDisposition.Failed && setupState.ActionBusy && setupState.Moving && !setupState.SetupOpen, "a failed click lookup keeps the action busy while the hand-over continues");
+        setupState.ReleaseIfNoSetup();
+        Check(!setupState.ActionBusy && !setupState.Moving && !setupState.SetupOpen && setupState.BeginMove(), "a failed hand-over can release the action so it can be tried again");
+        var activationFailureState = new SuccessorBanner.BridgeSetupState();
+        Check(activationFailureState.TryBeginLookup(out var activationFailureLookup) && activationFailureState.BeginMove(), "a click can take ownership while an activation lookup is in flight");
+        var activationFailureDisposition = activationFailureState.Apply(new(activationFailureLookup, new(false, null)), clearWhenMissing: true);
+        Check(activationFailureDisposition == SuccessorBanner.BridgeSetupState.LookupDisposition.Failed
+              && activationFailureState.ActionBusy && activationFailureState.Moving,
+              "an activation lookup failure does not release a click-owned busy state");
+        var clearingLookupState = new SuccessorBanner.BridgeSetupState();
+        Check(clearingLookupState.TryBeginLookup(out var clearingLookup), "a lookup starts before a tracked setup exits");
+        clearingLookupState.Adopt(732);
+        Check(clearingLookupState.SetupExited(732) && clearingLookupState.LookupInFlight
+              && !clearingLookupState.TryBeginLookup(out _),
+              "clearing an exited setup does not claim a running lookup has finished");
+        Check(clearingLookupState.Apply(new(clearingLookup, new(true, null)), clearWhenMissing: true)
+                  == SuccessorBanner.BridgeSetupState.LookupDisposition.Ignored && !clearingLookupState.LookupInFlight,
+              "the stale result finishes the lookup without changing the cleared setup state");
         Check(setupState.TryBeginLookup(out var oldLookup), "a new lookup can start after the prior result completes");
         Check(setupState.Adopt(733), "a running setup is adopted");
         var staleDisposition = setupState.Apply(new(oldLookup, new(true, null)), clearWhenMissing: true);

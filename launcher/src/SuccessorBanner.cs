@@ -67,7 +67,7 @@ static class SuccessorBanner
 
             if (!observation.Lookup.Succeeded)
             {
-                ReleaseIfNoSetup();
+                if (!ActionBusy && ProcessId is null) ReleaseIfNoSetup();
                 return LookupDisposition.Failed;
             }
             if (observation.Lookup.ProcessId is int processId)
@@ -113,7 +113,7 @@ static class SuccessorBanner
             ActionBusy = false;
             Moving = false;
             SetupOpen = false;
-            LookupInFlight = false;
+            // Clearing the adopted process does not cancel a lookup already running; its result will be stale by version.
             adoptionVersion++;
         }
     }
@@ -126,6 +126,8 @@ static class SuccessorBanner
 
     internal static string ActionLabel(bool moving, bool setupOpen, bool moved) =>
         moved ? "Open LARecomp" : moving && !setupOpen ? "Opening..." : "Move to LARecomp";
+
+    internal static bool ShouldContinueToHandOver(SetupLookup lookup) => !lookup.Succeeded || lookup.ProcessId is null;
 
     internal static string? SetupStatusMessage(bool processRunning) => processRunning ? SetupOpenStatus : null;
 

@@ -931,11 +931,7 @@ sealed class LauncherApp : Component
             try
             {
                 var lookup = await ApplyBridgeSetupLookupAsync(clearWhenMissing: false);
-                if (!lookup.Observation.Lookup.Succeeded)
-                {
-                    if (state.ProcessId is null) setNotice("Couldn't check whether LARecomp setup is already open. Try again.");
-                    return;
-                }
+                if (!SuccessorBanner.ShouldContinueToHandOver(lookup.Observation.Lookup)) return;
                 if (state.ProcessId is not null) return;
                 var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
                 if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
@@ -948,12 +944,8 @@ sealed class LauncherApp : Component
                 var processId = SuccessorBanner.SetupProcessId(result.Output);
                 if (result.ExitCode != 0 || processId == null)
                 {
-                    if (message.StartsWith("Couldn't check whether LARecomp setup is already open.", StringComparison.Ordinal))
-                    {
-                        setNotice(message);
-                        return;
-                    }
-                    setNotice($"Couldn't open LARecomp setup. {message}");
+                    setNotice(message.StartsWith("Couldn't open LARecomp setup.", StringComparison.Ordinal)
+                        ? message : $"Couldn't open LARecomp setup. {message}");
                     return;
                 }
                 AdoptBridgeSetup(processId.Value);

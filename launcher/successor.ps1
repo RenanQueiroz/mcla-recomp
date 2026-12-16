@@ -49,12 +49,16 @@ function Get-FileSha256([string]$Target) {
     } finally { $stream.Dispose() }
 }
 
+function New-SuccessorPartPath([string]$Final) {
+    return "$Final.$PID.$([guid]::NewGuid().ToString('N')).part"
+}
+
 # Puts the pinned file at <Folder>\<asset> or throws a plain message; nothing is left behind on failure. A file from an earlier try that is exactly right is kept.
 # $Source: a folder to take the file from instead of the web (development).
 function Get-SuccessorFile($Pinned, [string]$Into, [string]$Source = "") {
     New-Item -ItemType Directory -Force -Path $Into | Out-Null
     $final = Join-Path $Into $Pinned.Asset
-    $part = "$final.part"
+    $part = New-SuccessorPartPath $final
     $exact = { param($f) (Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f).Length -eq $Pinned.Size) -and ((Get-FileSha256 $f) -eq $Pinned.Sha256) }
     if (& $exact $final) { return $final }
     Remove-Item -LiteralPath $final, $part -Force -ErrorAction SilentlyContinue
@@ -109,22 +113,27 @@ function Get-SuccessorStartMutexName([string]$InstallRoot) {
     return 'Local\LARecomp-ForkBridge-' + $hash
 }
 
-# A missing process is a successful empty result. A failed WMI read is different: don't risk starting a second setup.
+# Match the quoted command line from Win32_Process. The whitespace boundary prevents a longer path or option from matching.
+function Find-SuccessorBridgeSetupInRows([object[]]$Processes, [string]$Exe, [string]$InstallRoot) {
+    $wanted = (Quote-SuccessorArgument ([IO.Path]::GetFullPath($Exe))) + ' ' +
+        (Quote-SuccessorArgument '--migrate-from-fork') + ' ' + (Quote-SuccessorArgument ([IO.Path]::GetFullPath($InstallRoot)))
+    foreach ($process in $Processes) {
+        if ($null -eq $process -or [string]::IsNullOrWhiteSpace([string]$process.CommandLine)) { continue }
+        $line = [string]$process.CommandLine
+        if (!$line.StartsWith($wanted, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($line.Length -gt $wanted.Length -and ![char]::IsWhiteSpace($line[$wanted.Length])) { continue }
+        return [pscustomobject]@{ Succeeded = $true; ProcessId = [int]$process.ProcessId }
+    }
+    return [pscustomobject]@{ Succeeded = $true; ProcessId = $null }
+}
+
+# A failed query is reported separately so the lock holder can still make progress.
 function Find-SuccessorBridgeSetup([string]$Exe, [string]$InstallRoot) {
     try {
         $name = [IO.Path]::GetFileName($Exe)
-        $wanted = (Quote-SuccessorArgument ([IO.Path]::GetFullPath($Exe))) + ' ' +
-            (Quote-SuccessorArgument '--migrate-from-fork') + ' ' + (Quote-SuccessorArgument ([IO.Path]::GetFullPath($InstallRoot)))
         $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='$name'" -ErrorAction Stop |
             Select-Object ProcessId, CommandLine)
-        foreach ($process in $processes) {
-            if ([string]::IsNullOrWhiteSpace($process.CommandLine)) { continue }
-            $line = [string]$process.CommandLine
-            if (!$line.StartsWith($wanted, [StringComparison]::OrdinalIgnoreCase)) { continue }
-            if ($line.Length -gt $wanted.Length -and ![char]::IsWhiteSpace($line[$wanted.Length])) { continue }
-            return [pscustomobject]@{ Succeeded = $true; ProcessId = [int]$process.ProcessId }
-        }
-        return [pscustomobject]@{ Succeeded = $true; ProcessId = $null }
+        return Find-SuccessorBridgeSetupInRows $processes $Exe $InstallRoot
     } catch {
         return [pscustomobject]@{ Succeeded = $false; ProcessId = $null; Error = $_.Exception.Message }
     }
@@ -151,22 +160,22 @@ function Start-SuccessorProcess([string]$Exe, [string[]]$Arguments, [string]$Wor
     return 0
 }
 
-# Check and start under one per-install lock. The query immediately before Start-SuccessorProcess closes the race between the launcher click and build hook.
-function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$InstallRoot) {
+# Check and start under one per-install lock. A working query closes the click/build-hook race; a failed query is logged and still lets the hand-over proceed.
+function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$InstallRoot, [int]$LockTimeoutSeconds = 30) {
     $mutex = $null
     $ownsLock = $false
     try {
         $mutex = [Threading.Mutex]::new($false, (Get-SuccessorStartMutexName $InstallRoot))
-        try { $ownsLock = $mutex.WaitOne([TimeSpan]::FromSeconds(30)) }
+        try { $ownsLock = $mutex.WaitOne([TimeSpan]::FromSeconds($LockTimeoutSeconds)) }
         catch [Threading.AbandonedMutexException] { $ownsLock = $true }
-        if (!$ownsLock) { return [pscustomobject]@{ Succeeded = $false; ProcessId = 0; Error = 'Another hand-over is still starting. Try again.' } }
+        if (!$ownsLock) { return [pscustomobject]@{ Succeeded = $false; ProcessId = 0; Error = 'Another LARecomp setup is still starting. Try again.' } }
 
         $existing = Find-SuccessorBridgeSetup $Exe $InstallRoot
-        if (!$existing.Succeeded) { return [pscustomobject]@{ Succeeded = $false; ProcessId = 0; Error = 'Couldn''t check whether LARecomp setup is already open. Try again.' } }
-        if ($existing.ProcessId -gt 0) { return [pscustomobject]@{ Succeeded = $true; ProcessId = $existing.ProcessId; Existing = $true } }
+        $lookupWarning = if ($existing.Succeeded) { '' } else { 'Couldn''t check whether LARecomp setup is already open. Starting LARecomp setup anyway.' }
+        if ($existing.Succeeded -and $existing.ProcessId -gt 0) { return [pscustomobject]@{ Succeeded = $true; ProcessId = $existing.ProcessId; Existing = $true; LookupWarning = '' } }
 
         $processId = Start-SuccessorProcess $Exe $Arguments $WorkingDirectory
-        return [pscustomobject]@{ Succeeded = ($processId -gt 0); ProcessId = [int]$processId; Existing = $false }
+        return [pscustomobject]@{ Succeeded = ($processId -gt 0); ProcessId = [int]$processId; Existing = $false; LookupWarning = $lookupWarning }
     } catch {
         return [pscustomobject]@{ Succeeded = $false; ProcessId = 0; Error = $_.Exception.Message }
     } finally {
@@ -199,9 +208,10 @@ function Invoke-SuccessorHandOver {
         [switch]$NoStart,               # fetch and check only
         [string[]]$SetupArguments = @(), # more arguments for LARecomp's setup (scripted runs: --headless --yes ...)
         [string]$LauncherFolder = "",    # the folder of the fork's launcher, when the caller knows it
-        [string]$ConfigPath = ""         # the config bundled with the launcher, when the checkout has not been updated yet
+        [string]$ConfigPath = "",        # the config bundled with the launcher, when the checkout has not been updated yet
+        [int]$LockTimeoutSeconds = 30     # how long to wait for another hand-over to finish starting
     )
-    $outcome = { param($status, $message, $where = "", $processId = 0) [pscustomobject]@{ Status = $status; Message = $message; Path = $where; ProcessId = [int]$processId } }
+    $outcome = { param($status, $message, $where = "", $processId = 0, $lookupWarning = "") [pscustomobject]@{ Status = $status; Message = $message; Path = $where; ProcessId = [int]$processId; LookupWarning = [string]$lookupWarning } }
     try {
         if ($env:MCLA_NO_SUCCESSOR -eq "1") { return (& $outcome "none" "") }
         if (-not $ConfigPath) { $ConfigPath = Join-Path $Repo "launcher\successor.json" }
@@ -239,16 +249,17 @@ function Invoke-SuccessorHandOver {
         if (-not $LauncherFolder) { $LauncherFolder = Get-ForkLauncherFolder }
         $handOver = @("--migrate-from-fork", $installRoot)
         if ($LauncherFolder) { $handOver += @("--launcher-folder", $LauncherFolder) }
-        $start = Start-SuccessorDetached $file ($handOver + $SetupArguments) (Split-Path -Parent $file) $installRoot
+        $start = Start-SuccessorDetached $file ($handOver + $SetupArguments) (Split-Path -Parent $file) $installRoot $LockTimeoutSeconds
+        if ($start.LookupWarning) { Write-Host $start.LookupWarning }
         $pidStarted = [int]$start.ProcessId
         if (!$start.Succeeded -or $pidStarted -le 0) {
             $message = if ($start.Error) {
-                "$($start.Error.TrimEnd('.')) Nothing was changed: this version keeps working."
+                "Couldn't open LARecomp setup. $($start.Error.TrimEnd('.')). Nothing was changed: this version keeps working."
             } else {
-                "Windows would not open the setup of $($config.Name). It is here: $file . Nothing was changed: this version keeps working."
+                "Couldn't open LARecomp setup. Windows would not open the setup of $($config.Name). It is here: $file. Nothing was changed: this version keeps working."
             }
             Write-Host $message
-            return (& $outcome "failed" $message $file)
+            return (& $outcome "failed" $message $file $pidStarted $start.LookupWarning)
         }
         New-Item -ItemType Directory -Force -Path $out | Out-Null
         [pscustomobject]@{ commit = $commit; sha256 = $config.Sha256; tag = $config.Tag; started = (Get-Date).ToString("o"); processId = $pidStarted } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
@@ -259,7 +270,7 @@ function Invoke-SuccessorHandOver {
         }
         Write-Host $message
         Write-Host "Windows may say it protected your PC (the file is not signed yet): choose More info, then Run anyway."
-        return (& $outcome "offered" $message $file $pidStarted)
+        return (& $outcome "offered" $message $file $pidStarted $start.LookupWarning)
     } catch {
         $message = "The hand-over to LARecomp could not be done ($($_.Exception.Message)). Nothing was changed: this version keeps working."
         Write-Host $message
