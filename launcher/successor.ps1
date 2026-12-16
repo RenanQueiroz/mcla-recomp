@@ -40,7 +40,14 @@ function Read-SuccessorConfig([string]$Path) {
     return [pscustomobject]@{ Name = $name; Asset = $asset; Sha256 = $sha; Size = $size; Urls = $urls; Tag = [string]$setup.tag; Page = [string]$json.page }
 }
 
-function Get-FileSha256([string]$Target) { return (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Get-FileSha256([string]$Target) {
+    $stream = [IO.File]::OpenRead($Target)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
+}
 
 # Puts the pinned file at <Folder>\<asset> or throws a plain message; nothing is left behind on failure. A file from an earlier try that is exactly right is kept.
 # $Source: a folder to take the file from instead of the web (development).
