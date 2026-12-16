@@ -1,6 +1,4 @@
-using System.Collections;
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -39,44 +37,6 @@ static class SuccessorBanner
             if (args[i] == "--launcher-folder" && SamePath(args[i + 1], launcherFolder)) hasLauncherFolder = true;
         }
         return hasMigration && hasLauncherFolder;
-    }
-
-    internal static int? FindRunningBridgeSetup(string forkRepo, string launcherFolder)
-    {
-        object? locator = null;
-        object? services = null;
-        object? processes = null;
-        try
-        {
-            var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator", throwOnError: false);
-            if (locatorType == null || Activator.CreateInstance(locatorType) is not { } made) return null;
-            locator = made;
-            dynamic locatorDispatch = locator;
-            services = locatorDispatch.ConnectServer(".", @"root\cimv2");
-            dynamic serviceDispatch = services;
-            processes = serviceDispatch.ExecQuery("SELECT ProcessId, ExecutablePath, CommandLine FROM Win32_Process WHERE Name='LARecompLauncher.exe'");
-            foreach (var entry in (IEnumerable)processes)
-            {
-                if (entry == null) continue;
-                try
-                {
-                    dynamic process = entry;
-                    var imagePath = process.ExecutablePath as string;
-                    var commandLine = process.CommandLine as string;
-                    var processId = Convert.ToInt32((object)process.ProcessId, CultureInfo.InvariantCulture);
-                    if (IsBridgeSetupProcess(imagePath, commandLine, forkRepo, launcherFolder)) return processId;
-                }
-                finally { ReleaseCom(entry); }
-            }
-        }
-        catch (Exception ex) { Debug.WriteLine($"successor setup lookup: {ex.Message}"); }
-        finally
-        {
-            ReleaseCom(processes);
-            ReleaseCom(services);
-            ReleaseCom(locator);
-        }
-        return null;
     }
 
     internal static async Task<bool> WaitForSetupExitAsync(Func<Task> waitForExit, Func<bool> hasExited, Action<Exception>? reportWaitError = null)
@@ -120,14 +80,6 @@ static class SuccessorBanner
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
-    }
-
-    static void ReleaseCom(object? value)
-    {
-        if (value != null && Marshal.IsComObject(value))
-        {
-            try { Marshal.ReleaseComObject(value); } catch (Exception) { }
-        }
     }
 
     internal static int? SetupProcessId(string output) =>

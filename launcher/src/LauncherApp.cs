@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -38,6 +39,36 @@ sealed class LauncherApp : Component
 
     static bool GameIsRunning() => GameSettings.GameIsRunning();
 
+    static int? FindRunningBridgeSetup(string forkRepo, string launcherFolder)
+    {
+        try
+        {
+            const string query = """
+                $env:PSModulePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+                Import-Module CimCmdlets -ErrorAction Stop
+                $found = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='LARecompLauncher.exe'" |
+                    Select-Object ProcessId, ExecutablePath, CommandLine)
+                ConvertTo-Json -InputObject $found -Compress
+                """;
+            var host = PowerShellHost.Require();
+            var result = Proc.RunAsync(host.FileName, ["-NoProfile", "-Command", query], TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            if (result.ExitCode != 0) throw new InvalidOperationException(result.Error);
+            using var document = JsonDocument.Parse(result.Output);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
+            foreach (var process in document.RootElement.EnumerateArray())
+            {
+                if (!process.TryGetProperty("ProcessId", out var processIdValue) || !processIdValue.TryGetInt32(out var processId)) continue;
+                var imagePath = process.TryGetProperty("ExecutablePath", out var imageValue) && imageValue.ValueKind == JsonValueKind.String
+                    ? imageValue.GetString() : null;
+                var commandLine = process.TryGetProperty("CommandLine", out var commandValue) && commandValue.ValueKind == JsonValueKind.String
+                    ? commandValue.GetString() : null;
+                if (SuccessorBanner.IsBridgeSetupProcess(imagePath, commandLine, forkRepo, launcherFolder)) return processId;
+            }
+        }
+        catch (Exception ex) { Debug.WriteLine($"successor setup lookup: {ex.Message}"); }
+        return null;
+    }
+
     // How a drop-down shows its choices: on one line, with an ellipsis where the box is too narrow for the
     // text. The open list is as wide as its longest choice and shows it in full. Made once, on the UI thread
     // (the first drop-down to be built); if it can't be loaded the choices are clipped, not trimmed, as before.
@@ -69,7 +100,7 @@ sealed class LauncherApp : Component
         var successorConfig = Path.Combine(AppContext.BaseDirectory, "successor.json");
         var successorEnabled = UseMemo(() => SuccessorBanner.Enabled(successorConfig), Array.Empty<object>());
         var startupSetupProcessId = UseMemo(() => successorEnabled
-            ? SuccessorBanner.FindRunningBridgeSetup(Paths.Repo, AppContext.BaseDirectory) : null, Array.Empty<object>());
+            ? FindRunningBridgeSetup(Paths.Repo, AppContext.BaseDirectory) : null, Array.Empty<object>());
         var (settings, updateSettings) = UseReducer(initialSettings, threadSafe: true);
         var settingsRef = UseRef(initialSettings);
         settingsRef.Current = settings;
