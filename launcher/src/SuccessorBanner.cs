@@ -36,7 +36,7 @@ static class SuccessorBanner
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    internal static bool IsBridgeSetupProcess(string? imagePath, string? commandLine, string forkRepo, string launcherFolder, string setupFile)
+    internal static bool IsBridgeSetupProcess(string? imagePath, string? commandLine, string forkInstallRoot, string launcherFolder, string setupFile)
     {
         if (string.IsNullOrWhiteSpace(imagePath) || string.IsNullOrWhiteSpace(commandLine)) return false;
         var args = SplitWindowsCommandLine(commandLine);
@@ -48,7 +48,7 @@ static class SuccessorBanner
         var hasLauncherFolder = false;
         for (var i = 1; i + 1 < args.Length; i++)
         {
-            if (args[i] == "--migrate-from-fork" && SamePath(args[i + 1], forkRepo)) hasMigration = true;
+            if (args[i] == "--migrate-from-fork" && SamePath(args[i + 1], forkInstallRoot)) hasMigration = true;
             if (args[i] == "--launcher-folder" && SamePath(args[i + 1], launcherFolder)) hasLauncherFolder = true;
         }
         return hasMigration && hasLauncherFolder;

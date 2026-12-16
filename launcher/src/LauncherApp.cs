@@ -39,7 +39,7 @@ sealed class LauncherApp : Component
 
     static bool GameIsRunning() => GameSettings.GameIsRunning();
 
-    static int? FindRunningBridgeSetup(string forkRepo, string launcherFolder, string setupFile)
+    static int? FindRunningBridgeSetup(string forkInstallRoot, string launcherFolder, string setupFile)
     {
         try
         {
@@ -65,7 +65,7 @@ sealed class LauncherApp : Component
                     ? imageValue.GetString() : null;
                 var commandLine = process.TryGetProperty("CommandLine", out var commandValue) && commandValue.ValueKind == JsonValueKind.String
                     ? commandValue.GetString() : null;
-                if (SuccessorBanner.IsBridgeSetupProcess(imagePath, commandLine, forkRepo, launcherFolder, setupFile)) return processId;
+                if (SuccessorBanner.IsBridgeSetupProcess(imagePath, commandLine, forkInstallRoot, launcherFolder, setupFile)) return processId;
             }
         }
         catch (Exception ex) { Debug.WriteLine($"successor setup lookup: {ex.Message}"); }
@@ -102,8 +102,9 @@ sealed class LauncherApp : Component
         var initialSettings = UseMemo(LauncherSettings.Load, Array.Empty<object>());
         var successorConfig = Path.Combine(AppContext.BaseDirectory, "successor.json");
         var successorEnabled = UseMemo(() => SuccessorBanner.Enabled(successorConfig), Array.Empty<object>());
+        var forkInstallRoot = Directory.GetParent(Paths.Repo)?.FullName ?? Paths.Repo;
         var startupSetupProcessId = UseMemo(() => successorEnabled && SuccessorBanner.SetupFile(Paths.Repo, successorConfig) is { } setupFile
-            ? FindRunningBridgeSetup(Paths.Repo, AppContext.BaseDirectory, setupFile) : null, Array.Empty<object>());
+            ? FindRunningBridgeSetup(forkInstallRoot, AppContext.BaseDirectory, setupFile) : null, Array.Empty<object>());
         var (settings, updateSettings) = UseReducer(initialSettings, threadSafe: true);
         var settingsRef = UseRef(initialSettings);
         settingsRef.Current = settings;

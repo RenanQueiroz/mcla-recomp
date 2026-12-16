@@ -108,13 +108,17 @@ static class Program
         Check(SuccessorBanner.SetupFile(repo, config) == setupFile, "the process check uses the pinned setup file");
         var setupImage = Path.Combine(Path.GetTempPath(), ".net", "LARecompLauncher", "hash", "LARecompLauncher.exe");
         var setupFolder = Path.Combine(Path.GetTempPath(), "fork checkout", "launcher", "app");
-        var setupCommand = $"\"{setupFile}\" --migrate-from-fork \"{repo}\" --launcher-folder \"{setupFolder}\"";
-        Check(SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand, repo, setupFolder, setupFile), "an extracted setup image matches the pinned file and fork arguments");
-        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage + ".old", setupCommand, repo, setupFolder, setupFile), "another LARecomp image is not this setup");
-        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(setupFile, setupFile + ".other"), repo, setupFolder, setupFile), "another launched setup file is not this setup");
-        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace("--migrate-from-fork", "--migrate-from-fork-extra"), repo, setupFolder, setupFile), "a longer migration option is not this setup");
-        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(repo, repo + "-other"), repo, setupFolder, setupFile), "another fork path is not this setup");
-        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(setupFolder, setupFolder + "-other"), repo, setupFolder, setupFile), "another launcher folder is not this setup");
+        var installRoot = Path.GetDirectoryName(repo)!;
+        var setupCommand = $"\"{setupFile}\" --migrate-from-fork \"{installRoot}\" --launcher-folder \"{setupFolder}\"";
+        var otherRootCommand = $"\"{setupFile}\" --migrate-from-fork \"{installRoot}-other\" --launcher-folder \"{setupFolder}\"";
+        var checkoutArgumentCommand = $"\"{setupFile}\" --migrate-from-fork \"{repo}\" --launcher-folder \"{setupFolder}\"";
+        Check(SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand, installRoot, setupFolder, setupFile), "an extracted setup image matches the pinned file and fork arguments");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage + ".old", setupCommand, installRoot, setupFolder, setupFile), "another LARecomp image is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(setupFile, setupFile + ".other"), installRoot, setupFolder, setupFile), "another launched setup file is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace("--migrate-from-fork", "--migrate-from-fork-extra"), installRoot, setupFolder, setupFile), "a longer migration option is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, otherRootCommand, installRoot, setupFolder, setupFile), "another migration root is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, checkoutArgumentCommand, installRoot, setupFolder, setupFile), "the checkout path is not the migration install root");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(setupFolder, setupFolder + "-other"), installRoot, setupFolder, setupFile), "another launcher folder is not this setup");
         var waitReported = false;
         var waitTracked = SuccessorBanner.WaitForSetupExitAsync(
             () => Task.FromException(new InvalidOperationException("wait failed")), () => true, _ => waitReported = true).GetAwaiter().GetResult();
