@@ -100,10 +100,27 @@ static class Program
         Check(SuccessorBanner.ActionLabel(true, false, false) == "Opening...", "the banner action says opening only before setup appears");
         Check(SuccessorBanner.ActionLabel(true, true, false) == "Move to LARecomp", "the disabled action keeps its move label while setup is open");
         Check(SuccessorBanner.ActionLabel(true, true, true) == "Open LARecomp", "the moved banner action opens LARecomp");
-        Check(SuccessorBanner.ShouldContinueToHandOver(new(false, null))
-              && SuccessorBanner.ShouldContinueToHandOver(new(true, null))
-              && !SuccessorBanner.ShouldContinueToHandOver(new(true, 731)),
-              "a failed or empty click lookup continues to the script, while a found setup is adopted");
+        var staleClickState = new SuccessorBanner.BridgeSetupState();
+        staleClickState.TryBeginLookup(out var staleClickTicket);
+        staleClickState.Adopt(731);
+        staleClickState.SetupExited(731);
+        var staleFound = staleClickState.Apply(
+            new(staleClickTicket, new(true, 731)), clearWhenMissing: true);
+        Check(staleFound == SuccessorBanner.BridgeSetupState.LookupDisposition.Ignored
+              && staleClickState.ProcessId is null
+              && SuccessorBanner.ShouldContinueToHandOver(staleClickState),
+            "a stale found process does not swallow the click after that setup exits");
+
+        var adoptedClickState = new SuccessorBanner.BridgeSetupState();
+        adoptedClickState.Adopt(731);
+        Check(!SuccessorBanner.ShouldContinueToHandOver(adoptedClickState),
+            "the banner adopts an existing setup instead of starting another one");
+
+        var failedClickState = new SuccessorBanner.BridgeSetupState();
+        failedClickState.BeginMove();
+        Check(SuccessorBanner.ShouldContinueToHandOver(failedClickState),
+            "a failed or missing lookup can continue when the banner owns no setup process");
+
         Check(SuccessorBanner.LearnMoreAutomationName.StartsWith("Learn more", StringComparison.Ordinal), "the Learn more accessible name contains its visible label");
         var setupState = new SuccessorBanner.BridgeSetupState();
         Check(setupState.BeginMove(), "an idle banner can begin a move");

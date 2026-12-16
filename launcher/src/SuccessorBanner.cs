@@ -127,7 +127,7 @@ static class SuccessorBanner
     internal static string ActionLabel(bool moving, bool setupOpen, bool moved) =>
         moved ? "Open LARecomp" : moving && !setupOpen ? "Opening..." : "Move to LARecomp";
 
-    internal static bool ShouldContinueToHandOver(SetupLookup lookup) => !lookup.Succeeded || lookup.ProcessId is null;
+    internal static bool ShouldContinueToHandOver(BridgeSetupState state) => state.ProcessId is null;
 
     internal static string? SetupStatusMessage(bool processRunning) => processRunning ? SetupOpenStatus : null;
 
