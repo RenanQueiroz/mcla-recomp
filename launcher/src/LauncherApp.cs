@@ -51,7 +51,10 @@ sealed class LauncherApp : Component
                 ConvertTo-Json -InputObject $found -Compress
                 """;
             var host = PowerShellHost.Require();
-            var result = Proc.RunAsync(host.FileName, ["-NoProfile", "-Command", query], TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            // Render needs the initial result before it chooses the button state. Run the async
+            // process reader off the UI synchronization context before waiting for that result.
+            var result = Task.Run(() => Proc.RunAsync(host.FileName, ["-NoProfile", "-Command", query], TimeSpan.FromSeconds(10)))
+                .GetAwaiter().GetResult();
             if (result.ExitCode != 0) throw new InvalidOperationException(result.Error);
             using var document = JsonDocument.Parse(result.Output);
             if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
