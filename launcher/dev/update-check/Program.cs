@@ -101,6 +101,24 @@ static class Program
         Check(SuccessorBanner.ActionLabel(true, true, false) == "Move to LARecomp", "the disabled action keeps its move label while setup is open");
         Check(SuccessorBanner.ActionLabel(true, true, true) == "Open LARecomp", "the moved banner action opens LARecomp");
         Check(SuccessorBanner.LearnMoreAutomationName.StartsWith("Learn more", StringComparison.Ordinal), "the Learn more accessible name contains its visible label");
+        var setupState = new SuccessorBanner.BridgeSetupState();
+        Check(setupState.BeginMove(), "an idle banner can begin a move");
+        var startedFailureLookup = setupState.TryBeginLookup(out var failedLookup);
+        var duplicateLookup = setupState.TryBeginLookup(out _);
+        Check(startedFailureLookup && !duplicateLookup, "only one setup lookup can be in flight");
+        var failedDisposition = setupState.Apply(new(failedLookup, new(false, null)), clearWhenMissing: false);
+        Check(failedDisposition == SuccessorBanner.BridgeSetupState.LookupDisposition.Failed && !setupState.ActionBusy && !setupState.Moving && !setupState.SetupOpen, "a failed click lookup releases the move action so it can be tried again");
+        Check(setupState.TryBeginLookup(out var oldLookup), "a new lookup can start after the prior result completes");
+        Check(setupState.Adopt(733), "a running setup is adopted");
+        var staleDisposition = setupState.Apply(new(oldLookup, new(true, null)), clearWhenMissing: true);
+        Check(staleDisposition == SuccessorBanner.BridgeSetupState.LookupDisposition.Ignored && setupState.ProcessId == 733 && setupState.Moving && setupState.SetupOpen, "a lookup older than an adoption cannot clear the running setup");
+        Check(!setupState.BeginMove(), "an adopted setup cannot start a second hand-over");
+        Check(setupState.TryBeginLookup(out var activationLookup), "an activation can start a fresh lookup");
+        var clearedDisposition = setupState.Apply(new(activationLookup, new(true, null)), clearWhenMissing: true);
+        Check(clearedDisposition == SuccessorBanner.BridgeSetupState.LookupDisposition.Cleared && !setupState.ActionBusy && !setupState.Moving && !setupState.SetupOpen, "a fresh activation lookup clears an adopted setup that is no longer present");
+        Check(setupState.Adopt(734) && setupState.SetupExited(734)
+              && !setupState.ActionBusy && !setupState.Moving && !setupState.SetupOpen,
+              "the tracked setup exit clears the busy banner state");
         Check(SuccessorBanner.OfferMessage == "LARecomp continues this project. Choose Move to LARecomp and it installs LARecomp and brings over your save, achievements and language. There is nothing to download from GitHub."
               && SuccessorBanner.SetupOpenMessage == "LARecomp setup is open. Continue in its window to install LARecomp and bring over your save, achievements and language."
               && SuccessorBanner.MovedMessage == "LARecomp is installed, with your save, achievements and language. Open it here.",

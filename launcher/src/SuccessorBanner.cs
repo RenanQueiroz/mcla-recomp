@@ -19,6 +19,105 @@ static class SuccessorBanner
 
     internal readonly record struct SetupLookup(bool Succeeded, int? ProcessId);
 
+    internal sealed class BridgeSetupState
+    {
+        internal enum LookupDisposition { Ignored, Failed, Missing, Adopted, Cleared }
+        internal readonly record struct LookupTicket(long Sequence, long AdoptionVersion);
+        internal readonly record struct LookupObservation(LookupTicket Ticket, SetupLookup Lookup);
+
+        long sequence;
+        long activeLookupSequence;
+        long adoptionVersion;
+
+        internal bool Moving { get; private set; }
+        internal bool SetupOpen { get; private set; }
+        internal bool ActionBusy { get; private set; }
+        internal bool LookupInFlight { get; private set; }
+        internal int? ProcessId { get; private set; }
+
+        internal bool BeginMove()
+        {
+            if (ActionBusy || ProcessId is not null) return false;
+            ActionBusy = true;
+            Moving = true;
+            SetupOpen = false;
+            return true;
+        }
+
+        internal bool TryBeginLookup(out LookupTicket ticket)
+        {
+            if (LookupInFlight)
+            {
+                ticket = default;
+                return false;
+            }
+            LookupInFlight = true;
+            activeLookupSequence = ++sequence;
+            ticket = new(activeLookupSequence, adoptionVersion);
+            return true;
+        }
+
+        internal LookupDisposition Apply(LookupObservation observation, bool clearWhenMissing)
+        {
+            if (!LookupInFlight || observation.Ticket.Sequence != activeLookupSequence)
+                return LookupDisposition.Ignored;
+            LookupInFlight = false;
+            if (observation.Ticket.AdoptionVersion != adoptionVersion)
+                return LookupDisposition.Ignored;
+
+            if (!observation.Lookup.Succeeded)
+            {
+                ReleaseIfNoSetup();
+                return LookupDisposition.Failed;
+            }
+            if (observation.Lookup.ProcessId is int processId)
+            {
+                Adopt(processId);
+                return LookupDisposition.Adopted;
+            }
+            if (clearWhenMissing && ProcessId is not null)
+            {
+                Clear();
+                return LookupDisposition.Cleared;
+            }
+            return LookupDisposition.Missing;
+        }
+
+        internal bool Adopt(int processId)
+        {
+            if (processId <= 0) return false;
+            var changed = ProcessId != processId;
+            if (changed) adoptionVersion++;
+            ProcessId = processId;
+            ActionBusy = true;
+            Moving = true;
+            SetupOpen = true;
+            return changed;
+        }
+
+        internal bool SetupExited(int processId)
+        {
+            if (ProcessId != processId) return false;
+            Clear();
+            return true;
+        }
+
+        internal void ReleaseIfNoSetup()
+        {
+            if (ProcessId is null) Clear();
+        }
+
+        void Clear()
+        {
+            ProcessId = null;
+            ActionBusy = false;
+            Moving = false;
+            SetupOpen = false;
+            LookupInFlight = false;
+            adoptionVersion++;
+        }
+    }
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr CommandLineToArgvW(string commandLine, out int argumentCount);
 

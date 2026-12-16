@@ -155,8 +155,8 @@ sealed class LauncherApp : Component
         var (hideSuccessor, setHideSuccessor) = UseState(false);
         var (moving, setMoving) = UseState(false);
         var (setupOpen, setSetupOpen) = UseState(false);
-        var successorActionRef = UseRef(false);
-        var setupProcessIdRef = UseRef<int?>(null);
+        var bridgeSetupStateRef = UseRef(new SuccessorBanner.BridgeSetupState());
+        var bridgeSetupLookupRef = UseRef<Task<SuccessorBanner.BridgeSetupState.LookupObservation>?>(null);
         var (movedLauncher, setMovedLauncher) = UseState<string?>(null, threadSafe: true);
         var buildRef = UseRef<BuildRun?>(null);
         var exitingRef = UseRef(false);
@@ -204,42 +204,54 @@ sealed class LauncherApp : Component
             catch (ArgumentException) { canClearSetupState = true; }
             catch (Exception ex) { Debug.WriteLine($"successor setup tracking: {ex.Message}"); }
 
-            if (canClearSetupState && setupProcessIdRef.Current == processId)
+            if (canClearSetupState && bridgeSetupStateRef.Current.SetupExited(processId))
             {
-                setupProcessIdRef.Current = null;
-                setSetupOpen(false);
-                successorActionRef.Current = false;
-                setMoving(false);
+                PublishBridgeSetupState();
             }
         }
 
         void AdoptBridgeSetup(int processId)
         {
-            if (setupProcessIdRef.Current == processId) return;
-            setupProcessIdRef.Current = processId;
-            successorActionRef.Current = true;
-            setMoving(true);
-            setSetupOpen(true);
-            _ = TrackExistingSetupAsync(processId);
+            var changed = bridgeSetupStateRef.Current.Adopt(processId);
+            PublishBridgeSetupState();
+            if (changed) _ = TrackExistingSetupAsync(processId);
+        }
+
+        void PublishBridgeSetupState()
+        {
+            setMoving(bridgeSetupStateRef.Current.Moving);
+            setSetupOpen(bridgeSetupStateRef.Current.SetupOpen);
+        }
+
+        Task<SuccessorBanner.BridgeSetupState.LookupObservation> GetBridgeSetupLookupAsync()
+        {
+            if (bridgeSetupLookupRef.Current is { IsCompleted: false } active) return active;
+            if (!bridgeSetupStateRef.Current.TryBeginLookup(out var ticket))
+                return bridgeSetupLookupRef.Current ?? Task.FromResult(new SuccessorBanner.BridgeSetupState.LookupObservation(
+                    default, new SuccessorBanner.SetupLookup(false, null)));
+            var setupFile = successorSetupFile;
+            var task = Task.Run(() => new SuccessorBanner.BridgeSetupState.LookupObservation(ticket,
+                setupFile is null ? new SuccessorBanner.SetupLookup(true, null) : FindRunningBridgeSetup(forkInstallRoot, AppContext.BaseDirectory, setupFile)));
+            bridgeSetupLookupRef.Current = task;
+            return task;
+        }
+
+        async Task<(SuccessorBanner.BridgeSetupState.LookupObservation Observation, SuccessorBanner.BridgeSetupState.LookupDisposition Disposition)> ApplyBridgeSetupLookupAsync(bool clearWhenMissing)
+        {
+            var observation = await GetBridgeSetupLookupAsync();
+            var state = bridgeSetupStateRef.Current;
+            var previousProcessId = state.ProcessId;
+            var disposition = state.Apply(observation, clearWhenMissing);
+            PublishBridgeSetupState();
+            if (disposition == SuccessorBanner.BridgeSetupState.LookupDisposition.Adopted && state.ProcessId is int processId && previousProcessId != processId)
+                _ = TrackExistingSetupAsync(processId);
+            return (observation, disposition);
         }
 
         async Task RefreshBridgeSetupAsync(bool clearWhenMissing)
         {
             if (!successorEnabled || successorSetupFile is not { } setupFile) return;
-            var lookup = await Task.Run(() => FindRunningBridgeSetup(forkInstallRoot, AppContext.BaseDirectory, setupFile));
-            if (!lookup.Succeeded) return;
-            if (lookup.ProcessId is int processId)
-            {
-                AdoptBridgeSetup(processId);
-                return;
-            }
-            if (clearWhenMissing && setupProcessIdRef.Current is not null)
-            {
-                setupProcessIdRef.Current = null;
-                setSetupOpen(false);
-                successorActionRef.Current = false;
-                setMoving(false);
-            }
+            await ApplyBridgeSetupLookupAsync(clearWhenMissing);
         }
 
         // Adds what the shader storage lacks of the shader pack and compiles every stored
@@ -912,39 +924,22 @@ sealed class LauncherApp : Component
                 catch (Exception) { setNotice("Couldn't open LARecomp. Try again."); }
                 return;
             }
-            if (successorActionRef.Current) return;
-            successorActionRef.Current = true;
-            setMoving(true);
-            setSetupOpen(false);
+            var state = bridgeSetupStateRef.Current;
+            if (!state.BeginMove()) return;
+            PublishBridgeSetupState();
             setNotice(null);
-            var preserveSetupState = false;
             try
             {
-                async Task<bool> AdoptExistingSetupAsync()
+                var lookup = await ApplyBridgeSetupLookupAsync(clearWhenMissing: false);
+                if (!lookup.Observation.Lookup.Succeeded)
                 {
-                    if (successorSetupFile is not { } setupFile) return false;
-                    var lookup = await Task.Run(() => FindRunningBridgeSetup(forkInstallRoot, AppContext.BaseDirectory, setupFile));
-                    if (!lookup.Succeeded)
-                    {
-                        setNotice("Couldn't check whether LARecomp setup is already open. Try again.");
-                        preserveSetupState = true;
-                        return true;
-                    }
-                    if (lookup.ProcessId is not int processId) return false;
-                    AdoptBridgeSetup(processId);
-                    preserveSetupState = true;
-                    return true;
-                }
-
-                if (await AdoptExistingSetupAsync()) return;
-                var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
-                if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
-                if (setupProcessIdRef.Current is not null)
-                {
-                    preserveSetupState = true;
+                    if (state.ProcessId is null) setNotice("Couldn't check whether LARecomp setup is already open. Try again.");
                     return;
                 }
-                if (await AdoptExistingSetupAsync()) return;
+                if (state.ProcessId is not null) return;
+                var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
+                if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
+                if (state.ProcessId is not null) return;
                 var host = PowerShellHost.Require();
                 var result = await Proc.RunAsync(host.FileName,
                     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
@@ -953,11 +948,15 @@ sealed class LauncherApp : Component
                 var processId = SuccessorBanner.SetupProcessId(result.Output);
                 if (result.ExitCode != 0 || processId == null)
                 {
+                    if (message.StartsWith("Couldn't check whether LARecomp setup is already open.", StringComparison.Ordinal))
+                    {
+                        setNotice(message);
+                        return;
+                    }
                     setNotice($"Couldn't open LARecomp setup. {message}");
                     return;
                 }
                 AdoptBridgeSetup(processId.Value);
-                preserveSetupState = true;
             }
             catch (Exception)
             {
@@ -965,13 +964,8 @@ sealed class LauncherApp : Component
             }
             finally
             {
-                if (setupProcessIdRef.Current is not null) preserveSetupState = true;
-                if (!preserveSetupState)
-                {
-                    setSetupOpen(false);
-                    successorActionRef.Current = false;
-                    setMoving(false);
-                }
+                state.ReleaseIfNoSetup();
+                PublishBridgeSetupState();
             }
         }
 
