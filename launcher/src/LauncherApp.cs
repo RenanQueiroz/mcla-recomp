@@ -944,16 +944,23 @@ sealed class LauncherApp : Component
             // the normal completed-move state is shown.
             var moved = moving ? null : movedLauncher;
             var actionLabel = SuccessorBanner.ActionLabel(moving, setupOpen, moved != null);
+            var message = moved == null
+                ? setupOpen
+                    ? $"{SuccessorBanner.SetupStatusMessage(true)} It will install LARecomp and bring your save, achievements and language. You don't need to download anything from GitHub."
+                    : "LARecomp continues this project. Move to install it and bring your save, achievements and language. You don't need to download anything from GitHub."
+                : "LARecomp continues this project. It's installed, and your save, achievements and language came along. You didn't need to download anything from GitHub.";
+            var actions = HStack(8,
+                Button(actionLabel, () => _ = OpenSuccessorAsync()).AccentButton().IsEnabled(!moving)
+                    .AutomationName(actionLabel),
+                Button("Learn more", () => Open("https://github.com/mzzvxm/LARecomp"))
+                    .AutomationName("Open the LARecomp project page on GitHub"));
             return (InfoBar(moved == null ? "Move to LARecomp" : "You've moved to LARecomp",
-                moved == null ? SuccessorBanner.SetupStatusMessage(setupOpen) ?? "LARecomp continues this project. Your save, achievements and language come with you."
-                              : "Your move is complete. You can open LARecomp here.") with
+                message) with
             {
                 IsOpen = !hideSuccessor,
                 IsClosable = true,
                 OnClosed = () => setHideSuccessor(true),
-                Content = Button(actionLabel,
-                    () => _ = OpenSuccessorAsync()).AccentButton().IsEnabled(!moving)
-                    .AutomationName(actionLabel),
+                Content = actions.Margin(0, 0, 0, 12),
             }).Severity(InfoBarSeverity.Informational);
         }
 
