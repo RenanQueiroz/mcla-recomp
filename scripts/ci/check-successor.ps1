@@ -87,7 +87,7 @@ New-Item -ItemType Directory -Force -Path "$repo\launcher", "$repo\out", $web | 
 & git.exe -C $repo -c user.name=check -c user.email=check@localhost commit -q --allow-empty -m "scratch" 2>$null
 $setupSource = Join-Path $env:SystemRoot "System32\hostname.exe"
 Copy-Item -LiteralPath $setupSource -Destination "$web\LARecompLauncher.exe"
-$sha = (Get-FileHash -LiteralPath "$web\LARecompLauncher.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+$sha = Get-FileSha256 "$web\LARecompLauncher.exe"
 $size = (Get-Item -LiteralPath "$web\LARecompLauncher.exe").Length
 $goodUrl = "https://github.com/someone/larecomp/releases/download/v0.1.0/LARecompLauncher.exe"
 
@@ -112,7 +112,7 @@ $env:MCLA_NO_SUCCESSOR = ""
 
 # 2. Fetched and checked, not started.
 $r = Invoke-SuccessorHandOver -Repo $repo -Source $web -NoStart
-Check "the pinned file is fetched and checked" ($r.Status -eq "offered" -and $r.Path -and (Get-FileHash -LiteralPath $r.Path -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha) $r.Message
+Check "the pinned file is fetched and checked" ($r.Status -eq "offered" -and $r.Path -and (Get-FileSha256 $r.Path) -eq $sha) $r.Message
 Check "-NoStart remembers nothing" (-not (Test-Path "$repo\out\successor-offered.json"))
 # A launcher updated before its checkout uses its bundled pin.
 Copy-Item -LiteralPath "$repo\launcher\successor.json" -Destination "$Root\bundled.json"
