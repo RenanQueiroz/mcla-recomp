@@ -22,12 +22,27 @@ static class SuccessorBanner
 
     internal static string? SetupStatusMessage(bool processRunning) => processRunning ? "LARecomp setup is open." : null;
 
-    internal static bool IsBridgeSetupProcess(string? imagePath, string? commandLine, string forkRepo, string launcherFolder)
+    internal static string? SetupFile(string forkRepo, string config)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(config));
+            if (!document.RootElement.TryGetProperty("setup", out var setup) ||
+                !setup.TryGetProperty("asset", out var assetValue) || assetValue.ValueKind != JsonValueKind.String) return null;
+            var asset = assetValue.GetString();
+            if (string.IsNullOrWhiteSpace(asset) || !Regex.IsMatch(asset, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.exe$", RegexOptions.CultureInvariant)) return null;
+            return Path.Combine(forkRepo, "out", "successor", asset);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    internal static bool IsBridgeSetupProcess(string? imagePath, string? commandLine, string forkRepo, string launcherFolder, string setupFile)
     {
         if (string.IsNullOrWhiteSpace(imagePath) || string.IsNullOrWhiteSpace(commandLine)) return false;
         var args = SplitWindowsCommandLine(commandLine);
+        // A single-file app may report its extracted image path while argv[0] remains the pinned file.
         if (args.Length == 0 || !Path.GetFileName(imagePath).Equals("LARecompLauncher.exe", StringComparison.OrdinalIgnoreCase)
-            || !SamePath(args[0], imagePath)) return false;
+            || !SamePath(args[0], setupFile)) return false;
 
         var hasMigration = false;
         var hasLauncherFolder = false;
