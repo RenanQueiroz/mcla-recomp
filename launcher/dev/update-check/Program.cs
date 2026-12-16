@@ -144,7 +144,9 @@ static class Program
         var otherRootCommand = $"\"{setupFile}\" --migrate-from-fork \"{installRoot}-other\" --launcher-folder \"{setupFolder}\"";
         var checkoutArgumentCommand = $"\"{setupFile}\" --migrate-from-fork \"{repo}\" --launcher-folder \"{setupFolder}\"";
         var noLauncherFolderCommand = $"\"{setupFile}\" --migrate-from-fork \"{installRoot}\"";
+        var quotedSwitchCommand = $"\"{setupFile}\" \"--migrate-from-fork\" \"{installRoot}\" \"--launcher-folder\" \"{setupFolder}\"";
         Check(SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand, installRoot, setupFolder, setupFile), "an extracted setup image matches the pinned file and fork arguments");
+        Check(SuccessorBanner.IsBridgeSetupProcess(setupFile, quotedSwitchCommand, installRoot, setupFolder, setupFile), "a WMI-created setup with quoted option tokens matches the pin");
         var caseAndSeparatorImage = Path.Combine(Path.GetDirectoryName(setupImage)!, Path.GetFileName(setupFile).ToUpperInvariant());
         var caseAndSeparatorCommand = $"\"{setupFile.ToUpperInvariant()}\" --migrate-from-fork \"{installRoot.ToUpperInvariant()}\\\\\" --launcher-folder \"{setupFolder.ToUpperInvariant()}\\\\\"";
         Check(SuccessorBanner.IsBridgeSetupProcess(caseAndSeparatorImage, caseAndSeparatorCommand, installRoot, setupFolder, setupFile), "setup matching ignores path case and trailing separators");
