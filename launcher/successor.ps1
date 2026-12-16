@@ -100,9 +100,39 @@ function Quote-SuccessorArgument([string]$Value) {
     return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 }
 
+# The mutex name is stable for one fork install and contains no path. The banner and build hook call this same hand-over.
+function Get-SuccessorStartMutexName([string]$InstallRoot) {
+    $root = [IO.Path]::GetFullPath($InstallRoot).TrimEnd([char[]]@([char]'\', [char]'/')).ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root))).Replace('-', '') }
+    finally { $sha.Dispose() }
+    return 'Local\LARecomp-ForkBridge-' + $hash
+}
+
+# A missing process is a successful empty result. A failed WMI read is different: don't risk starting a second setup.
+function Find-SuccessorBridgeSetup([string]$Exe, [string]$InstallRoot) {
+    try {
+        $name = [IO.Path]::GetFileName($Exe)
+        $wanted = (Quote-SuccessorArgument ([IO.Path]::GetFullPath($Exe))) + ' ' +
+            (Quote-SuccessorArgument '--migrate-from-fork') + ' ' + (Quote-SuccessorArgument ([IO.Path]::GetFullPath($InstallRoot)))
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='$name'" -ErrorAction Stop |
+            Select-Object ProcessId, CommandLine)
+        foreach ($process in $processes) {
+            if ([string]::IsNullOrWhiteSpace($process.CommandLine)) { continue }
+            $line = [string]$process.CommandLine
+            if (!$line.StartsWith($wanted, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($line.Length -gt $wanted.Length -and ![char]::IsWhiteSpace($line[$wanted.Length])) { continue }
+            return [pscustomobject]@{ Succeeded = $true; ProcessId = [int]$process.ProcessId }
+        }
+        return [pscustomobject]@{ Succeeded = $true; ProcessId = $null }
+    } catch {
+        return [pscustomobject]@{ Succeeded = $false; ProcessId = $null; Error = $_.Exception.Message }
+    }
+}
+
 # Starts a program in a window of its own that does not end with this process or its job (the launcher's job object kills what its build started when the launcher
 # closes): the WMI service starts it. Falls back to the shell, which is outside the pipes the launcher reads the build's output from. Returns a process id, or 0.
-function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory) {
+function Start-SuccessorProcess([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory) {
     $line = Quote-SuccessorArgument $Exe
     foreach ($argument in $Arguments) { $line += ' ' + (Quote-SuccessorArgument $argument) }
     try {
@@ -119,6 +149,30 @@ function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$Wo
         if ($process) { return [int]$process.Id }
     } catch { }
     return 0
+}
+
+# Check and start under one per-install lock. The query immediately before Start-SuccessorProcess closes the race between the launcher click and build hook.
+function Start-SuccessorDetached([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$InstallRoot) {
+    $mutex = $null
+    $ownsLock = $false
+    try {
+        $mutex = [Threading.Mutex]::new($false, (Get-SuccessorStartMutexName $InstallRoot))
+        try { $ownsLock = $mutex.WaitOne([TimeSpan]::FromSeconds(30)) }
+        catch [Threading.AbandonedMutexException] { $ownsLock = $true }
+        if (!$ownsLock) { return [pscustomobject]@{ Succeeded = $false; ProcessId = 0; Error = 'Another hand-over is still starting. Try again.' } }
+
+        $existing = Find-SuccessorBridgeSetup $Exe $InstallRoot
+        if (!$existing.Succeeded) { return [pscustomobject]@{ Succeeded = $false; ProcessId = 0; Error = 'Couldn''t check whether LARecomp setup is already open. Try again.' } }
+        if ($existing.ProcessId -gt 0) { return [pscustomobject]@{ Succeeded = $true; ProcessId = $existing.ProcessId; Existing = $true } }
+
+        $processId = Start-SuccessorProcess $Exe $Arguments $WorkingDirectory
+        return [pscustomobject]@{ Succeeded = ($processId -gt 0); ProcessId = [int]$processId; Existing = $false }
+    } catch {
+        return [pscustomobject]@{ Succeeded = $false; ProcessId = 0; Error = $_.Exception.Message }
+    } finally {
+        if ($ownsLock -and $mutex) { try { $mutex.ReleaseMutex() } catch { } }
+        if ($mutex) { $mutex.Dispose() }
+    }
 }
 
 # The folder of the fork's launcher: the program that started this build (MclaLauncher.exe is its parent or grandparent), so that LARecomp's setup knows the launcher and its shortcuts wherever
@@ -185,15 +239,24 @@ function Invoke-SuccessorHandOver {
         if (-not $LauncherFolder) { $LauncherFolder = Get-ForkLauncherFolder }
         $handOver = @("--migrate-from-fork", $installRoot)
         if ($LauncherFolder) { $handOver += @("--launcher-folder", $LauncherFolder) }
-        $pidStarted = Start-SuccessorDetached $file ($handOver + $SetupArguments) (Split-Path -Parent $file)
-        if ($pidStarted -le 0) {
-            $message = "Windows would not open the setup of $($config.Name). It is here: $file . Nothing was changed: this version keeps working."
+        $start = Start-SuccessorDetached $file ($handOver + $SetupArguments) (Split-Path -Parent $file) $installRoot
+        $pidStarted = [int]$start.ProcessId
+        if (!$start.Succeeded -or $pidStarted -le 0) {
+            $message = if ($start.Error) {
+                "$($start.Error.TrimEnd('.')) Nothing was changed: this version keeps working."
+            } else {
+                "Windows would not open the setup of $($config.Name). It is here: $file . Nothing was changed: this version keeps working."
+            }
             Write-Host $message
             return (& $outcome "failed" $message $file)
         }
         New-Item -ItemType Directory -Force -Path $out | Out-Null
         [pscustomobject]@{ commit = $commit; sha256 = $config.Sha256; tag = $config.Tag; started = (Get-Date).ToString("o"); processId = $pidStarted } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
-        $message = "The setup of $($config.Name) is open in its own window. Your save, achievements and language come with you; this version stays installed until you remove it from there."
+        $message = if ($start.Existing) {
+            "The setup of $($config.Name) is already open in its own window. Your save, achievements and language come with you; this version stays installed until you remove it from there."
+        } else {
+            "The setup of $($config.Name) is open in its own window. Your save, achievements and language come with you; this version stays installed until you remove it from there."
+        }
         Write-Host $message
         Write-Host "Windows may say it protected your PC (the file is not signed yet): choose More info, then Run anyway."
         return (& $outcome "offered" $message $file $pidStarted)

@@ -23,6 +23,11 @@ function Check([string]$What, [bool]$Ok, [string]$Why = "") {
 . (Join-Path $repoRoot "scripts\ci\launcher-source.ps1")
 Check "a launcher folder ending in a backslash stays one argument" ((Quote-SuccessorArgument 'C:\launcher\') -eq '"C:\launcher\\"')
 Check "spaces stay inside the argument" ((Quote-SuccessorArgument 'C:\My Launcher') -eq '"C:\My Launcher"')
+Check "the same install has a stable start lock name" ((Get-SuccessorStartMutexName 'C:\mcla-recomp') -eq (Get-SuccessorStartMutexName 'c:\MCLA-RECOMP\'))
+$lockTestRoot = Join-Path $Root "concurrent-start-check"
+$lockTestOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "test-successor-lock.ps1") -SuccessorScript (Join-Path $repoRoot "launcher\successor.ps1") -Root $lockTestRoot 2>&1)
+$lockTestExit = $LASTEXITCODE
+Check "concurrent hand-overs share the per-install start lock" ($lockTestExit -eq 0) ($lockTestOutput -join " ")
 $env:MCLA_SUCCESSOR_SOURCE = ""
 $env:MCLA_NO_SUCCESSOR = ""
 
