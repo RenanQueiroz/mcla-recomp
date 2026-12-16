@@ -9,7 +9,15 @@ namespace MclaLauncher;
 // Reads the hand-over's own record; the offer marker only says setup started.
 static class SuccessorBanner
 {
+    internal const string OfferMessage = "LARecomp continues this project. Choose Move to LARecomp and it installs LARecomp and brings over your save, achievements and language. There is nothing to download from GitHub.";
+    internal const string SetupOpenStatus = "LARecomp setup is open.";
+    internal const string SetupOpenInstructions = "Continue in its window to install LARecomp and bring over your save, achievements and language.";
+    internal const string SetupOpenMessage = SetupOpenStatus + " " + SetupOpenInstructions;
+    internal const string MovedMessage = "LARecomp is installed, with your save, achievements and language. Open it here.";
+    internal const string LearnMoreAutomationName = "Learn more about LARecomp on GitHub";
     static readonly Regex SetupProcessLine = new(@"(?m)^LARecomp setup process id: ([1-9][0-9]*)\s*$", RegexOptions.CultureInvariant);
+
+    internal readonly record struct SetupLookup(bool Succeeded, int? ProcessId);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr CommandLineToArgvW(string commandLine, out int argumentCount);
@@ -20,7 +28,17 @@ static class SuccessorBanner
     internal static string ActionLabel(bool moving, bool setupOpen, bool moved) =>
         moved ? "Open LARecomp" : moving && !setupOpen ? "Opening..." : "Move to LARecomp";
 
-    internal static string? SetupStatusMessage(bool processRunning) => processRunning ? "LARecomp setup is open." : null;
+    internal static string? SetupStatusMessage(bool processRunning) => processRunning ? SetupOpenStatus : null;
+
+    internal static string SetupProcessName(string setupFile) => Path.GetFileNameWithoutExtension(setupFile);
+
+    internal static SetupLookup LookupByImageName(string setupFile, Func<string, int> processCount, Func<string, SetupLookup> inspect)
+    {
+        var processName = SetupProcessName(setupFile);
+        if (string.IsNullOrWhiteSpace(processName)) return new(false, null);
+        var count = processCount(processName);
+        return count == 0 ? new(true, null) : inspect(processName);
+    }
 
     internal static string? SetupFile(string forkRepo, string config)
     {
@@ -41,7 +59,9 @@ static class SuccessorBanner
         if (string.IsNullOrWhiteSpace(imagePath) || string.IsNullOrWhiteSpace(commandLine)) return false;
         var args = SplitWindowsCommandLine(commandLine);
         // A single-file app may report its extracted image path while argv[0] remains the pinned file.
-        if (args.Length == 0 || !Path.GetFileName(imagePath).Equals("LARecompLauncher.exe", StringComparison.OrdinalIgnoreCase)
+        var setupName = Path.GetFileName(setupFile);
+        if (args.Length == 0 || string.IsNullOrEmpty(setupName)
+            || !Path.GetFileName(imagePath).Equals(setupName, StringComparison.OrdinalIgnoreCase)
             || !SamePath(args[0], setupFile)) return false;
 
         var hasMigration = false;
@@ -52,6 +72,31 @@ static class SuccessorBanner
             if (args[i] == "--launcher-folder" && SamePath(args[i + 1], launcherFolder)) hasLauncherFolder = true;
         }
         return hasMigration && hasLauncherFolder;
+    }
+
+    internal static bool TryFindBridgeSetupProcessId(string output, string forkInstallRoot, string launcherFolder, string setupFile, out int? processId)
+    {
+        processId = null;
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return false;
+            foreach (var process in document.RootElement.EnumerateArray())
+            {
+                if (process.ValueKind != JsonValueKind.Object
+                    || !process.TryGetProperty("ProcessId", out var processIdValue)
+                    || !processIdValue.TryGetInt32(out var candidateId)) continue;
+                var imagePath = process.TryGetProperty("ExecutablePath", out var imageValue) && imageValue.ValueKind == JsonValueKind.String
+                    ? imageValue.GetString() : null;
+                var commandLine = process.TryGetProperty("CommandLine", out var commandValue) && commandValue.ValueKind == JsonValueKind.String
+                    ? commandValue.GetString() : null;
+                if (!IsBridgeSetupProcess(imagePath, commandLine, forkInstallRoot, launcherFolder, setupFile)) continue;
+                processId = candidateId;
+                return true;
+            }
+            return true;
+        }
+        catch (JsonException) { return false; }
     }
 
     internal static async Task<bool> WaitForSetupExitAsync(Func<Task> waitForExit, Func<bool> hasExited, Action<Exception>? reportWaitError = null)

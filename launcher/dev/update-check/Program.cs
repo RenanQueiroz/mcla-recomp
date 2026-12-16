@@ -100,29 +100,88 @@ static class Program
         Check(SuccessorBanner.ActionLabel(true, false, false) == "Opening...", "the banner action says opening only before setup appears");
         Check(SuccessorBanner.ActionLabel(true, true, false) == "Move to LARecomp", "the disabled action keeps its move label while setup is open");
         Check(SuccessorBanner.ActionLabel(true, true, true) == "Open LARecomp", "the moved banner action opens LARecomp");
+        Check(SuccessorBanner.LearnMoreAutomationName.StartsWith("Learn more", StringComparison.Ordinal), "the Learn more accessible name contains its visible label");
+        Check(SuccessorBanner.OfferMessage == "LARecomp continues this project. Choose Move to LARecomp and it installs LARecomp and brings over your save, achievements and language. There is nothing to download from GitHub."
+              && SuccessorBanner.SetupOpenMessage == "LARecomp setup is open. Continue in its window to install LARecomp and bring over your save, achievements and language."
+              && SuccessorBanner.MovedMessage == "LARecomp is installed, with your save, achievements and language. Open it here.",
+              "each banner state explains the automatic install and carried-over items");
         Check(SuccessorBanner.SetupStatusMessage(true) == "LARecomp setup is open." && SuccessorBanner.SetupStatusMessage(false) == null, "an open setup has a plain information line");
         Check(SuccessorBanner.SetupProcessId("checked file\r\nLARecomp setup process id: 1234\r\n") == 1234, "the launcher can follow the setup process");
         Check(SuccessorBanner.SetupProcessId("prefix LARecomp setup process id: 1234") == null, "a process id is accepted only as a complete output line");
         File.WriteAllText(config, "{\"enabled\":true,\"setup\":{\"asset\":\"LARecompLauncher.exe\"}}");
         var setupFile = Path.Combine(repo, "out", "successor", "LARecompLauncher.exe");
         Check(SuccessorBanner.SetupFile(repo, config) == setupFile, "the process check uses the pinned setup file");
+        Check(SuccessorBanner.SetupProcessName(setupFile) == "LARecompLauncher", "the process lookup derives its image name from the pinned asset");
+        var inspectedWithoutProcess = false;
+        var noProcessLookup = SuccessorBanner.LookupByImageName("BridgeSetup.exe", name => name == "BridgeSetup" ? 0 : -1,
+            _ => { inspectedWithoutProcess = true; return new(true, 99); });
+        Check(noProcessLookup.Succeeded && noProcessLookup.ProcessId == null && !inspectedWithoutProcess,
+              "no matching image process skips the PowerShell inspection");
+        var inspectedWithProcess = false;
+        var processLookup = SuccessorBanner.LookupByImageName("BridgeSetup.exe", name => name == "BridgeSetup" ? 1 : 0,
+            name => { inspectedWithProcess = name == "BridgeSetup"; return new(true, 99); });
+        Check(processLookup.Succeeded && processLookup.ProcessId == 99 && inspectedWithProcess,
+              "a matching image process uses the derived name for inspection");
+        foreach (var (name, invalidConfig) in new (string, string)[]
+        {
+            ("missing setup", "{\"enabled\":true}"),
+            ("missing asset", "{\"setup\":{}}"),
+            ("null asset", "{\"setup\":{\"asset\":null}}"),
+            ("empty asset", "{\"setup\":{\"asset\":\"\"}}"),
+            ("asset path", "{\"setup\":{\"asset\":\"folder\\\\LARecompLauncher.exe\"}}"),
+            ("non-exe asset", "{\"setup\":{\"asset\":\"LARecompLauncher.dll\"}}"),
+            ("malformed config", "{")
+        })
+        {
+            File.WriteAllText(config, invalidConfig);
+            Check(SuccessorBanner.SetupFile(repo, config) == null, $"the process check refuses a {name} pin");
+        }
+        File.WriteAllText(config, "{\"enabled\":true,\"setup\":{\"asset\":\"LARecompLauncher.exe\"}}");
         var setupImage = Path.Combine(Path.GetTempPath(), ".net", "LARecompLauncher", "hash", "LARecompLauncher.exe");
         var setupFolder = Path.Combine(Path.GetTempPath(), "fork checkout", "launcher", "app");
         var installRoot = Path.GetDirectoryName(repo)!;
         var setupCommand = $"\"{setupFile}\" --migrate-from-fork \"{installRoot}\" --launcher-folder \"{setupFolder}\"";
         var otherRootCommand = $"\"{setupFile}\" --migrate-from-fork \"{installRoot}-other\" --launcher-folder \"{setupFolder}\"";
         var checkoutArgumentCommand = $"\"{setupFile}\" --migrate-from-fork \"{repo}\" --launcher-folder \"{setupFolder}\"";
+        var noLauncherFolderCommand = $"\"{setupFile}\" --migrate-from-fork \"{installRoot}\"";
         Check(SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand, installRoot, setupFolder, setupFile), "an extracted setup image matches the pinned file and fork arguments");
+        var caseAndSeparatorImage = Path.Combine(Path.GetDirectoryName(setupImage)!, Path.GetFileName(setupFile).ToUpperInvariant());
+        var caseAndSeparatorCommand = $"\"{setupFile.ToUpperInvariant()}\" --migrate-from-fork \"{installRoot.ToUpperInvariant()}\\\\\" --launcher-folder \"{setupFolder.ToUpperInvariant()}\\\\\"";
+        Check(SuccessorBanner.IsBridgeSetupProcess(caseAndSeparatorImage, caseAndSeparatorCommand, installRoot, setupFolder, setupFile), "setup matching ignores path case and trailing separators");
         Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage + ".old", setupCommand, installRoot, setupFolder, setupFile), "another LARecomp image is not this setup");
         Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(setupFile, setupFile + ".other"), installRoot, setupFolder, setupFile), "another launched setup file is not this setup");
         Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace("--migrate-from-fork", "--migrate-from-fork-extra"), installRoot, setupFolder, setupFile), "a longer migration option is not this setup");
         Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, otherRootCommand, installRoot, setupFolder, setupFile), "another migration root is not this setup");
         Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, checkoutArgumentCommand, installRoot, setupFolder, setupFile), "the checkout path is not the migration install root");
         Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, setupCommand.Replace(setupFolder, setupFolder + "-other"), installRoot, setupFolder, setupFile), "another launcher folder is not this setup");
+        Check(!SuccessorBanner.IsBridgeSetupProcess(setupImage, noLauncherFolderCommand, installRoot, setupFolder, setupFile), "a command without the launcher folder is not this setup");
+        var customSetupFile = Path.Combine(repo, "out", "successor", "BridgeSetup.exe");
+        File.WriteAllText(config, "{\"setup\":{\"asset\":\"BridgeSetup.exe\"}}");
+        var customImage = Path.Combine(Path.GetDirectoryName(setupImage)!, "BridgeSetup.exe");
+        var customCommand = $"\"{customSetupFile}\" --migrate-from-fork \"{installRoot}\" --launcher-folder \"{setupFolder}\"";
+        Check(SuccessorBanner.IsBridgeSetupProcess(customImage, customCommand, installRoot, setupFolder, customSetupFile), "the pinned asset name selects the process image");
+        File.WriteAllText(config, "{\"enabled\":true,\"setup\":{\"asset\":\"LARecompLauncher.exe\"}}");
+        var oneProcessJson = System.Text.Json.JsonSerializer.Serialize(new[] { new { ProcessId = 321, ExecutablePath = setupImage, CommandLine = setupCommand } });
+        Check(SuccessorBanner.TryFindBridgeSetupProcessId("[]", installRoot, setupFolder, setupFile, out var emptyProcessId) && emptyProcessId == null,
+              "an empty process list parses as no running setup");
+        Check(SuccessorBanner.TryFindBridgeSetupProcessId(oneProcessJson, installRoot, setupFolder, setupFile, out var parsedProcessId) && parsedProcessId == 321,
+              "one matching process parses from the CIM JSON");
+        var nullCommandJson = System.Text.Json.JsonSerializer.Serialize(new[] { new { ProcessId = 322, ExecutablePath = setupImage, CommandLine = (string?)null } });
+        Check(SuccessorBanner.TryFindBridgeSetupProcessId(nullCommandJson, installRoot, setupFolder, setupFile, out var nullCommandProcessId) && nullCommandProcessId == null,
+              "a process with a null command line is not adopted");
+        Check(!SuccessorBanner.TryFindBridgeSetupProcessId("not json", installRoot, setupFolder, setupFile, out _),
+              "an unreadable process list is distinct from an empty one");
         var waitReported = false;
         var waitTracked = SuccessorBanner.WaitForSetupExitAsync(
             () => Task.FromException(new InvalidOperationException("wait failed")), () => true, _ => waitReported = true).GetAwaiter().GetResult();
         Check(waitTracked && waitReported, "a wait error after setup opens is tracked without becoming an open failure");
+        var polls = 0;
+        var waitPolledToExit = SuccessorBanner.WaitForSetupExitAsync(
+            () => Task.FromException(new InvalidOperationException("wait failed")), () => ++polls >= 2).GetAwaiter().GetResult();
+        Check(waitPolledToExit && polls == 2, "a wait error polls until the setup exits");
+        var waitPollError = SuccessorBanner.WaitForSetupExitAsync(
+            () => Task.FromException(new InvalidOperationException("wait failed")), () => throw new InvalidOperationException("poll failed")).GetAwaiter().GetResult();
+        Check(!waitPollError, "a polling error keeps the open setup state");
         var source = new string('a', 40);
         var newer = new string('b', 40);
         Check(LauncherSourceCheck.IsOutdated(source, 0, 0, "  " + newer + "\r\n"), "a newer parsed launcher-source commit is offered when the built commit is an ancestor");

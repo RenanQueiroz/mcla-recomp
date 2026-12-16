@@ -39,37 +39,42 @@ sealed class LauncherApp : Component
 
     static bool GameIsRunning() => GameSettings.GameIsRunning();
 
-    static int? FindRunningBridgeSetup(string forkInstallRoot, string launcherFolder, string setupFile)
+    // Called from a background task. The cheap process-name check avoids PowerShell on ordinary starts.
+    static SuccessorBanner.SetupLookup FindRunningBridgeSetup(string forkInstallRoot, string launcherFolder, string setupFile)
     {
         try
         {
-            const string query = """
-                $env:PSModulePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
-                Import-Module CimCmdlets -ErrorAction Stop
-                $found = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='LARecompLauncher.exe'" |
-                    Select-Object ProcessId, ExecutablePath, CommandLine)
-                ConvertTo-Json -InputObject $found -Compress
-                """;
-            var host = PowerShellHost.Require();
-            // Render needs the initial result before it chooses the button state. Run the async
-            // process reader off the UI synchronization context before waiting for that result.
-            var result = Task.Run(() => Proc.RunAsync(host.FileName, ["-NoProfile", "-Command", query], TimeSpan.FromSeconds(10)))
-                .GetAwaiter().GetResult();
-            if (result.ExitCode != 0) throw new InvalidOperationException(result.Error);
-            using var document = JsonDocument.Parse(result.Output);
-            if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
-            foreach (var process in document.RootElement.EnumerateArray())
+            var setupName = Path.GetFileName(setupFile);
+            if (string.IsNullOrWhiteSpace(setupName)) return new(false, null);
+            return SuccessorBanner.LookupByImageName(setupFile, processName =>
             {
-                if (!process.TryGetProperty("ProcessId", out var processIdValue) || !processIdValue.TryGetInt32(out var processId)) continue;
-                var imagePath = process.TryGetProperty("ExecutablePath", out var imageValue) && imageValue.ValueKind == JsonValueKind.String
-                    ? imageValue.GetString() : null;
-                var commandLine = process.TryGetProperty("CommandLine", out var commandValue) && commandValue.ValueKind == JsonValueKind.String
-                    ? commandValue.GetString() : null;
-                if (SuccessorBanner.IsBridgeSetupProcess(imagePath, commandLine, forkInstallRoot, launcherFolder, setupFile)) return processId;
-            }
+                var processes = Process.GetProcessesByName(processName);
+                try { return processes.Length; }
+                finally { foreach (var process in processes) process.Dispose(); }
+            }, processName =>
+            {
+                var query = $$"""
+                    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+                    $env:PSModulePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+                    Import-Module CimCmdlets -ErrorAction Stop
+                    $found = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='{{setupName}}'" |
+                        Select-Object ProcessId, ExecutablePath, CommandLine)
+                    ConvertTo-Json -InputObject $found -Compress
+                    """;
+                var host = PowerShellHost.Require();
+                var result = Proc.RunAsync(host.FileName, ["-NoProfile", "-Command", query], TimeSpan.FromSeconds(10))
+                    .GetAwaiter().GetResult();
+                if (result.ExitCode != 0) throw new InvalidOperationException(result.Error);
+                if (!SuccessorBanner.TryFindBridgeSetupProcessId(result.Output, forkInstallRoot, launcherFolder, setupFile, out var processId))
+                    throw new InvalidOperationException("PowerShell returned an unreadable process list.");
+                return new(true, processId);
+            });
         }
-        catch (Exception ex) { Debug.WriteLine($"successor setup lookup: {ex.Message}"); }
-        return null;
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"successor setup lookup: {ex.Message}");
+            return new(false, null);
+        }
     }
 
     // How a drop-down shows its choices: on one line, with an ellipsis where the box is too narrow for the
@@ -102,9 +107,8 @@ sealed class LauncherApp : Component
         var initialSettings = UseMemo(LauncherSettings.Load, Array.Empty<object>());
         var successorConfig = Path.Combine(AppContext.BaseDirectory, "successor.json");
         var successorEnabled = UseMemo(() => SuccessorBanner.Enabled(successorConfig), Array.Empty<object>());
+        var successorSetupFile = UseMemo(() => successorEnabled ? SuccessorBanner.SetupFile(Paths.Repo, successorConfig) : null, Array.Empty<object>());
         var forkInstallRoot = Directory.GetParent(Paths.Repo)?.FullName ?? Paths.Repo;
-        var startupSetupProcessId = UseMemo(() => successorEnabled && SuccessorBanner.SetupFile(Paths.Repo, successorConfig) is { } setupFile
-            ? FindRunningBridgeSetup(forkInstallRoot, AppContext.BaseDirectory, setupFile) : null, Array.Empty<object>());
         var (settings, updateSettings) = UseReducer(initialSettings, threadSafe: true);
         var settingsRef = UseRef(initialSettings);
         settingsRef.Current = settings;
@@ -149,9 +153,10 @@ sealed class LauncherApp : Component
         var (nameDraft, setNameDraft) = UseState<string?>(null);
         var (confirmExit, setConfirmExit) = UseState(false);
         var (hideSuccessor, setHideSuccessor) = UseState(false);
-        var (moving, setMoving) = UseState(startupSetupProcessId != null);
-        var (setupOpen, setSetupOpen) = UseState(startupSetupProcessId != null);
-        var successorActionRef = UseRef(startupSetupProcessId != null);
+        var (moving, setMoving) = UseState(false);
+        var (setupOpen, setSetupOpen) = UseState(false);
+        var successorActionRef = UseRef(false);
+        var setupProcessIdRef = UseRef<int?>(null);
         var (movedLauncher, setMovedLauncher) = UseState<string?>(null, threadSafe: true);
         var buildRef = UseRef<BuildRun?>(null);
         var exitingRef = UseRef(false);
@@ -199,8 +204,38 @@ sealed class LauncherApp : Component
             catch (ArgumentException) { canClearSetupState = true; }
             catch (Exception ex) { Debug.WriteLine($"successor setup tracking: {ex.Message}"); }
 
-            if (canClearSetupState)
+            if (canClearSetupState && setupProcessIdRef.Current == processId)
             {
+                setupProcessIdRef.Current = null;
+                setSetupOpen(false);
+                successorActionRef.Current = false;
+                setMoving(false);
+            }
+        }
+
+        void AdoptBridgeSetup(int processId)
+        {
+            if (setupProcessIdRef.Current == processId) return;
+            setupProcessIdRef.Current = processId;
+            successorActionRef.Current = true;
+            setMoving(true);
+            setSetupOpen(true);
+            _ = TrackExistingSetupAsync(processId);
+        }
+
+        async Task RefreshBridgeSetupAsync(bool clearWhenMissing)
+        {
+            if (!successorEnabled || successorSetupFile is not { } setupFile) return;
+            var lookup = await Task.Run(() => FindRunningBridgeSetup(forkInstallRoot, AppContext.BaseDirectory, setupFile));
+            if (!lookup.Succeeded) return;
+            if (lookup.ProcessId is int processId)
+            {
+                AdoptBridgeSetup(processId);
+                return;
+            }
+            if (clearWhenMissing && setupProcessIdRef.Current is not null)
+            {
+                setupProcessIdRef.Current = null;
                 setSetupOpen(false);
                 successorActionRef.Current = false;
                 setMoving(false);
@@ -613,8 +648,17 @@ sealed class LauncherApp : Component
 
         UseEffect(() =>
         {
-            if (startupSetupProcessId is int processId) _ = TrackExistingSetupAsync(processId);
-            return () => { };
+            if (!successorEnabled || successorSetupFile == null) return () => { };
+            var window = ReactorApp.PrimaryWindow;
+            if (window == null) return () => { };
+            void OnActivated(object? sender, EventArgs args)
+            {
+                _ = RefreshBridgeSetupAsync(clearWhenMissing: true);
+            }
+            window.Activated += OnActivated;
+            // The first render paints the launcher before process inspection can wait on PowerShell.
+            _ = RefreshBridgeSetupAsync(clearWhenMissing: false);
+            return () => window.Activated -= OnActivated;
         }, Array.Empty<object>());
 
         UseEffect(() =>
@@ -876,8 +920,31 @@ sealed class LauncherApp : Component
             var preserveSetupState = false;
             try
             {
+                async Task<bool> AdoptExistingSetupAsync()
+                {
+                    if (successorSetupFile is not { } setupFile) return false;
+                    var lookup = await Task.Run(() => FindRunningBridgeSetup(forkInstallRoot, AppContext.BaseDirectory, setupFile));
+                    if (!lookup.Succeeded)
+                    {
+                        setNotice("Couldn't check whether LARecomp setup is already open. Try again.");
+                        preserveSetupState = true;
+                        return true;
+                    }
+                    if (lookup.ProcessId is not int processId) return false;
+                    AdoptBridgeSetup(processId);
+                    preserveSetupState = true;
+                    return true;
+                }
+
+                if (await AdoptExistingSetupAsync()) return;
                 var delay = SuccessorBanner.OpeningDelay(Environment.GetEnvironmentVariable("MCLA_DEV_SUCCESSOR_DELAY"));
                 if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
+                if (setupProcessIdRef.Current is not null)
+                {
+                    preserveSetupState = true;
+                    return;
+                }
+                if (await AdoptExistingSetupAsync()) return;
                 var host = PowerShellHost.Require();
                 var result = await Proc.RunAsync(host.FileName,
                     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "successor-banner.ps1"),
@@ -889,37 +956,8 @@ sealed class LauncherApp : Component
                     setNotice($"Couldn't open LARecomp setup. {message}");
                     return;
                 }
-                setSetupOpen(true);
-                Process? setup = null;
-                try
-                {
-                    setup = Process.GetProcessById(processId.Value);
-                }
-                catch (ArgumentException) { }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"successor setup process lookup: {ex.Message}");
-                    preserveSetupState = true;
-                    return;
-                }
-                if (setup == null) return;
-                using (setup)
-                {
-                    try
-                    {
-                        var exited = await SuccessorBanner.WaitForSetupExitAsync(
-                            () => setup.WaitForExitAsync(), () => setup.HasExited,
-                            ex => Debug.WriteLine($"successor setup wait: {ex.Message}"));
-                        preserveSetupState = !exited;
-                    }
-                    catch (Exception ex)
-                    {
-                        // Setup has opened. Keep the action locked if tracking fails; do not
-                        // turn a wait problem into a false message that setup failed to open.
-                        Debug.WriteLine($"successor setup wait: {ex.Message}");
-                        preserveSetupState = true;
-                    }
-                }
+                AdoptBridgeSetup(processId.Value);
+                preserveSetupState = true;
             }
             catch (Exception)
             {
@@ -927,6 +965,7 @@ sealed class LauncherApp : Component
             }
             finally
             {
+                if (setupProcessIdRef.Current is not null) preserveSetupState = true;
                 if (!preserveSetupState)
                 {
                     setSetupOpen(false);
@@ -946,14 +985,14 @@ sealed class LauncherApp : Component
             var actionLabel = SuccessorBanner.ActionLabel(moving, setupOpen, moved != null);
             var message = moved == null
                 ? setupOpen
-                    ? $"{SuccessorBanner.SetupStatusMessage(true)} It will install LARecomp and bring your save, achievements and language. You don't need to download anything from GitHub."
-                    : "LARecomp continues this project. Move to install it and bring your save, achievements and language. You don't need to download anything from GitHub."
-                : "LARecomp continues this project. It's installed, and your save, achievements and language came along. You didn't need to download anything from GitHub.";
+                    ? $"{SuccessorBanner.SetupStatusMessage(true)} {SuccessorBanner.SetupOpenInstructions}"
+                    : SuccessorBanner.OfferMessage
+                : SuccessorBanner.MovedMessage;
             var actions = HStack(8,
                 Button(actionLabel, () => _ = OpenSuccessorAsync()).AccentButton().IsEnabled(!moving)
                     .AutomationName(actionLabel),
                 Button("Learn more", () => Open("https://github.com/mzzvxm/LARecomp"))
-                    .AutomationName("Open the LARecomp project page on GitHub"));
+                    .AutomationName(SuccessorBanner.LearnMoreAutomationName));
             return (InfoBar(moved == null ? "Move to LARecomp" : "You've moved to LARecomp",
                 message) with
             {
