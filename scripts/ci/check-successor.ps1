@@ -52,10 +52,12 @@ Check "the SHA-256 helper matches the abc vector" ((Get-FileSha256 $abcHashFile)
 $lockTestRoot = Join-Path $Root "concurrent-start-check"
 $lockTestOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "test-successor-lock.ps1") -SuccessorScript (Join-Path $repoRoot "launcher\successor.ps1") -Root $lockTestRoot 2>&1)
 $lockTestExit = $LASTEXITCODE
+foreach ($line in $lockTestOutput) { Write-Host $line }
 Check "concurrent hand-overs share the per-install start lock" ($lockTestExit -eq 0) ($lockTestOutput -join " ")
 $messageTestRoot = Join-Path $Root 'message-check'
 $messageTestOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'test-successor-messages.ps1') -SuccessorScript (Join-Path $repoRoot 'launcher\successor.ps1') -Root $messageTestRoot 2>&1)
 $messageTestExit = $LASTEXITCODE
+foreach ($line in $messageTestOutput) { Write-Host $line }
 Check "lookup-warning and lock-timeout messages are exact" ($messageTestExit -eq 0) ($messageTestOutput -join ' ')
 $env:MCLA_SUCCESSOR_SOURCE = ""
 $env:MCLA_NO_SUCCESSOR = ""
