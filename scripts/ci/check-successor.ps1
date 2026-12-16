@@ -156,6 +156,29 @@ $r = Invoke-SuccessorHandOver -Repo $repo -Source $web -ConfigPath "$Root\bundle
 Check "the bundled pin still refuses different bytes" ($r.Status -eq "refused") $r.Message
 Write-Config
 
+# Old interrupted downloads are removed, but a move race keeps an already staged pinned file.
+$pin = Read-SuccessorConfig "$repo\launcher\successor.json"
+$partCheck = Join-Path $Root 'part-check'
+New-Item -ItemType Directory -Force -Path $partCheck | Out-Null
+$stalePart = Join-Path $partCheck 'LARecompLauncher.exe.123.old.part'
+[IO.File]::WriteAllText($stalePart, 'interrupted download')
+[IO.File]::SetLastWriteTimeUtc($stalePart, [DateTime]::UtcNow.AddDays(-2))
+$checkedFile = Get-SuccessorFile $pin $partCheck $web
+Check "a part older than one day is swept before downloading" (!(Test-Path -LiteralPath $stalePart) -and (Get-FileSha256 $checkedFile) -eq $sha)
+
+$raceFolder = Join-Path $Root 'move-race'
+New-Item -ItemType Directory -Force -Path $raceFolder | Out-Null
+$racePart = Join-Path $raceFolder 'LARecompLauncher.exe.test.part'
+$raceFinal = Join-Path $raceFolder 'LARecompLauncher.exe'
+Copy-Item -LiteralPath (Join-Path $web 'LARecompLauncher.exe') -Destination $racePart
+$raceExact = { param($f) (Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f).Length -eq $pin.Size) -and ((Get-FileSha256 $f) -eq $pin.Sha256) }
+$reused = Move-SuccessorPartIntoPlace $racePart $raceFinal $raceExact {
+    param($part, $final)
+    Copy-Item -LiteralPath $part -Destination $final | Out-Null
+    throw 'another hand-over started the expected file first'
+}
+Check "a failed move uses the expected setup already at the final path" ($reused -eq $raceFinal -and (& $raceExact $raceFinal) -and !(Test-Path -LiteralPath $racePart))
+
 # The banner wrapper is shipped beside the pin and must work when the installed
 # launcher folder has spaces in its name.
 $bundledFolder = Join-Path $Root "bundled launcher folder with spaces"

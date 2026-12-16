@@ -53,6 +53,21 @@ function New-SuccessorPartPath([string]$Final) {
     return "$Final.$PID.$([guid]::NewGuid().ToString('N')).part"
 }
 
+function Move-SuccessorPartIntoPlace([string]$Part, [string]$Final, [scriptblock]$IsExact, [scriptblock]$MoveFile = $null) {
+    try {
+        if ($MoveFile) { & $MoveFile $Part $Final }
+        else { Move-Item -LiteralPath $Part -Destination $Final -Force -ErrorAction Stop | Out-Null }
+    } catch {
+        # Another hand-over may already have placed the pinned file and started it.
+        if (& $IsExact $Final) {
+            Remove-Item -LiteralPath $Part -Force -ErrorAction SilentlyContinue
+            return $Final
+        }
+        throw
+    }
+    return $Final
+}
+
 # Puts the pinned file at <Folder>\<asset> or throws a plain message; nothing is left behind on failure. A file from an earlier try that is exactly right is kept.
 # $Source: a folder to take the file from instead of the web (development).
 function Get-SuccessorFile($Pinned, [string]$Into, [string]$Source = "") {
@@ -60,6 +75,10 @@ function Get-SuccessorFile($Pinned, [string]$Into, [string]$Source = "") {
     $final = Join-Path $Into $Pinned.Asset
     $part = New-SuccessorPartPath $final
     $exact = { param($f) (Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f).Length -eq $Pinned.Size) -and ((Get-FileSha256 $f) -eq $Pinned.Sha256) }
+    $staleBefore = [DateTime]::UtcNow.AddHours(-24)
+    Get-ChildItem -LiteralPath $Into -Filter "$($Pinned.Asset).*.part" -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTimeUtc -lt $staleBefore } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
     if (& $exact $final) { return $final }
     Remove-Item -LiteralPath $final, $part -Force -ErrorAction SilentlyContinue
     $last = "no address worked"
@@ -72,8 +91,7 @@ function Get-SuccessorFile($Pinned, [string]$Into, [string]$Source = "") {
             if (-not (Test-Path -LiteralPath $from)) { throw "$($Pinned.Asset) is not in the folder $Source" }
             Copy-Item -LiteralPath $from -Destination $part -Force
             if (-not (& $exact $part)) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue; throw "BADFILE" }
-            Move-Item -LiteralPath $part -Destination $final -Force
-            return $final
+            return Move-SuccessorPartIntoPlace $part $final $exact
         }
         foreach ($url in $Pinned.Urls) {
             for ($try = 1; $try -le 3; $try++) {
@@ -83,8 +101,7 @@ function Get-SuccessorFile($Pinned, [string]$Into, [string]$Source = "") {
                     $got = (Get-Item -LiteralPath $part).Length
                     if ($got -ne $Pinned.Size) { throw "BADSIZE $got" }
                     if ((Get-FileSha256 $part) -ne $Pinned.Sha256) { throw "BADFILE" }
-                    Move-Item -LiteralPath $part -Destination $final -Force
-                    return $final
+                    return Move-SuccessorPartIntoPlace $part $final $exact
                 } catch {
                     Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
                     $last = $_.Exception.Message
@@ -256,7 +273,7 @@ function Invoke-SuccessorHandOver {
             $message = if ($start.Error) {
                 "Couldn't open LARecomp setup. $($start.Error.TrimEnd('.')). Nothing was changed: this version keeps working."
             } else {
-                "Couldn't open LARecomp setup. Windows would not open the setup of $($config.Name). It is here: $file. Nothing was changed: this version keeps working."
+                "Couldn't open LARecomp setup. Windows would not open the setup of $($config.Name). Nothing was changed: this version keeps working. Setup file: $file"
             }
             Write-Host $message
             return (& $outcome "failed" $message $file $pidStarted $start.LookupWarning)
