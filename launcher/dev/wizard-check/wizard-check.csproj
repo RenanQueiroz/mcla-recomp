@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\Backend.cs" />
+    <Compile Include="..\..\src\LauncherSourceCheck.cs" />
     <Compile Include="..\..\src\GameSettings.cs" />
     <Compile Include="..\..\src\ShaderStamp.cs" />
     <Compile Include="..\..\src\ShaderPrep.cs" />
