@@ -234,6 +234,19 @@ function Invoke-SuccessorHandOver {
         if (-not $ConfigPath) { $ConfigPath = Join-Path $Repo "launcher\successor.json" }
         $config = Read-SuccessorConfig $ConfigPath
         if (-not $config) { return (& $outcome "none" "") }
+        # Use the launcher's own helper even when the player still has an older checkout.
+        $helper = Join-Path $PSScriptRoot "mcla-lib.ps1"
+        if (!(Test-Path -LiteralPath $helper) -and (Split-Path -Leaf $PSScriptRoot) -eq "launcher") {
+            $helper = Join-Path $PSScriptRoot "..\scripts\mcla-lib.ps1"
+        }
+        if (Test-Path -LiteralPath $helper -PathType Leaf) {
+            . $helper
+            Set-GitEnvironment
+        } else {
+            # A standalone copy of the hand-over script only needs a local HEAD lookup.
+            $env:GIT_CONFIG_NOSYSTEM = "1"
+            $env:GIT_CONFIG_GLOBAL = "NUL"
+        }
         $commit = (& git.exe -C $Repo rev-parse HEAD 2>$null | Select-Object -First 1)
         $out = Join-Path $Repo "out"
         $marker = Join-Path $out "successor-offered.json"

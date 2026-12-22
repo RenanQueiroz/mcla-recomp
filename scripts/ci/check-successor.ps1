@@ -184,13 +184,21 @@ Check "a failed move uses the expected setup already at the final path" ($reused
 $bundledFolder = Join-Path $Root "bundled launcher folder with spaces"
 New-Item -ItemType Directory -Force -Path $bundledFolder | Out-Null
 Copy-Item -LiteralPath "$repo\launcher\successor.json", (Join-Path $repoRoot "launcher\successor.ps1"), (Join-Path $repoRoot "launcher\successor-banner.ps1") -Destination $bundledFolder
+Copy-Item -LiteralPath (Join-Path $repoRoot "scripts\mcla-lib.ps1") -Destination $bundledFolder
+$expectedHead = (& git.exe -C $repo rev-parse HEAD)
+$previousGlobal = $env:GIT_CONFIG_GLOBAL
+$env:GIT_CONFIG_GLOBAL = Join-Path $Root "broken.gitconfig"
+[IO.File]::WriteAllText($env:GIT_CONFIG_GLOBAL, "[broken")
 $env:MCLA_SUCCESSOR_SOURCE = $web
 $bannerRun = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bundledFolder "successor-banner.ps1") -Repo $repo -LauncherFolder $bundledFolder 2>&1)
 $env:MCLA_SUCCESSOR_SOURCE = ""
 $bannerExit = $LASTEXITCODE
+$env:GIT_CONFIG_GLOBAL = $previousGlobal
 $bannerMarker = Test-Path -LiteralPath "$repo\out\successor-offered.json"
 Check "successor-banner.ps1 runs from a bundled folder with spaces" ($bannerExit -eq 0 -and $bannerMarker) ($bannerRun -join " ")
 if ($bannerMarker) {
+    $remembered = (Get-Content -LiteralPath "$repo\out\successor-offered.json" -Raw | ConvertFrom-Json).commit
+    Check "the bundled banner remembers HEAD despite a broken global git config" ($expectedHead -and $remembered -eq $expectedHead)
     $bannerProcess = (Get-Content -LiteralPath "$repo\out\successor-offered.json" -Raw | ConvertFrom-Json).processId
     Wait-Process -Id $bannerProcess -Timeout 10 -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath "$repo\out\successor-offered.json", "$repo\out\successor" -Recurse -Force -ErrorAction SilentlyContinue

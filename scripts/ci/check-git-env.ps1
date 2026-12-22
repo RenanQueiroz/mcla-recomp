@@ -178,6 +178,7 @@ try {
     # 4. Every script of the setup that runs git calls the helper.
     $files = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "scripts") -Filter *.ps1 -File) + @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "launcher") -Filter *.ps1 -File) +
              @(Get-Item -LiteralPath (Join-Path $repoRoot "scripts\ci\check-update.ps1"))
+    $files += Get-Item -LiteralPath (Join-Path $repoRoot "scripts\ci\launcher-source.ps1")
     $call = '(?i)(&\s*git(\.exe)?\s|(^|[\s;{(|])git(\.exe)?\s+(-C|-c|clone|fetch|apply|submodule|checkout|merge|rev-parse|ls-files|log|diff|remote|config|status|pull|reset|clean)\b|\bInvoke-Git\b)'
     $callers = @(); $without = @()
     foreach ($f in $files) {
@@ -186,7 +187,7 @@ try {
         $callers += $f.Name
         if (@($code | Where-Object { $_ -match '\bSet-GitEnvironment\b' }).Count -eq 0) { $without += $f.Name }
     }
-    $expected = @("make_pc.ps1", "build-game.ps1", "build-launcher.ps1", "check-update.ps1")
+    $expected = @("make_pc.ps1", "build-game.ps1", "launcher-source.ps1", "successor.ps1", "check-update.ps1")
     $notSeen = @($expected | Where-Object { $callers -notcontains $_ })
     Check "scripts-use-the-helper" ($without.Count -eq 0 -and $notSeen.Count -eq 0) $(
         if ($without.Count -gt 0) { "these run git without Set-GitEnvironment: $($without -join ', ')" }
