@@ -38,6 +38,7 @@ $Out = (Resolve-Path -LiteralPath $Out).ProviderPath
 . (Join-Path $PSScriptRoot "launcher-source.ps1")
 $source = Get-LauncherSourceCommit -RepoPath $repo
 Set-Content -LiteralPath "$Out\source-commit.txt" -Value $source -Encoding ASCII
+Copy-Item -LiteralPath "$repo\recomplauncher.json" -Destination "$Out\recomplauncher.json" -Force
 
 python -I "$PSScriptRoot\launcher-notices.py" $Out "$Out\notices"
 if ($LASTEXITCODE -ne 0) { throw "launcher-notices.py failed" }
