@@ -1,14 +1,14 @@
 {
   "format": 1,
-  "enabled": false,
+  "enabled": true,
   "name": "LARecomp",
-  "page": "",
+  "page": "https://github.com/mzzvxm/LARecomp/releases/tag/v1.0.0",
   "setup": {
     "asset": "LARecompLauncher.exe",
-    "tag": "",
-    "sha256": "",
-    "size": 0,
-    "urls": []
+    "tag": "v1.0.0",
+    "sha256": "9e8d66f74c6ebab03e196e3c8d07fa478a45557d616b2d23b982b7f69cf82dfe",
+    "size": 41262253,
+    "urls": ["https://github.com/mzzvxm/LARecomp/releases/download/v1.0.0/LARecompLauncher.exe","https://github.com/RenanQueiroz/mcla-recomp/releases/download/v0.4.0/LARecompLauncher.exe"]
   },
   "note": "The bridge release's hand-over to LARecomp (launcher/successor.ps1, run at the end of an update by build-game.ps1; scripts/ci/assemble-release.py puts the same file into release.json). Off until the release is made: set enabled to true, tag to LARecomp's release, sha256 and size to LARecomp's launcher exe (the one file the whole hand-over is pinned to), and urls to where it is downloaded from, each exactly https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>, LARecomp's release first and the fork release as a fallback. The exe is only ever run when its size and SHA-256 are these."
 }
