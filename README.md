@@ -1,5 +1,14 @@
 # MCLA: a fork of mcla-recomp
 
+> [!IMPORTANT]
+> **This project has moved to [LARecomp](https://github.com/mzzvxm/LARecomp).** v0.4.0 was the last release of mcla-recomp, and it won't get any more updates.
+>
+> - **New here?** Download LARecomp from its [latest release](https://github.com/mzzvxm/LARecomp/releases/latest) and follow the [step-by-step guide](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started).
+> - **Already playing?** Open your launcher and choose **Update the launcher**. It then offers to move you to LARecomp, and copies your save, achievements and language choice.
+> - **Found a problem?** If it also happens in LARecomp, report it [there](https://github.com/mzzvxm/LARecomp/issues).
+>
+> Everything below describes v0.4.0 and is kept for reference.
+
 ## What this is
 
 *Midnight Club: Los Angeles Complete Edition* (Xbox 360, title `545407F8`) running natively on a PC. This is a fork of [holdmysocks/mcla-recomp](https://github.com/holdmysocks/mcla-recomp), the static recompilation of the game to native code for Windows, Linux and jailbroken PS5 consoles, built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). On top of upstream's `main` the fork adds performance work on both Windows renderers (Direct3D 12 and Vulkan) so that higher resolutions and frame rates hold, a Windows launcher with a setup wizard that builds, updates and starts the game, HDR, FSR 3.1 and frame generation, and several game fixes. The changes meant for upstream are offered there as pull requests over time.
