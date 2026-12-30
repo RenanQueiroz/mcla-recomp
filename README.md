@@ -11,7 +11,7 @@
 
 ## What this is
 
-*Midnight Club: Los Angeles Complete Edition* (Xbox 360, title `545407F8`) running natively on a PC. This is a fork of [holdmysocks/mcla-recomp](https://github.com/holdmysocks/mcla-recomp), the static recompilation of the game to native code for Windows, Linux and jailbroken PS5 consoles, built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). On top of upstream's `main` the fork adds performance work on both Windows renderers (Direct3D 12 and Vulkan) so that higher resolutions and frame rates hold, a Windows launcher with a setup wizard that builds, updates and starts the game, HDR, FSR 3.1 and frame generation, and several game fixes. The changes meant for upstream are offered there as pull requests over time.
+*Midnight Club: Los Angeles Complete Edition* (Xbox 360, title `545407F8`) running natively on a PC. This is a fork of [holdmysocks/mcla-recomp](https://github.com/holdmysocks/mcla-recomp), the static recompilation of the game to native code, built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). On top of upstream's `main` the fork adds performance work on both Windows renderers (Direct3D 12 and Vulkan) so that higher resolutions and frame rates hold, a Windows launcher with a setup wizard that builds, updates and starts the game, HDR, FSR 3.1 and frame generation, and several game fixes. The changes meant for upstream are offered there as pull requests over time.
 
 **This repository contains no game code, assets or keys.** You supply your own legally obtained disc image (`.iso`); the game is built on your PC from it, and the recompiled code is generated locally and never committed. What you build is for you, not for sharing.
 
@@ -26,9 +26,8 @@ Only **Midnight Club: Los Angeles Complete Edition, USA/Europe, for Xbox 360** (
 | Windows, Direct3D 12 | Plays: career, races, garage, audio and a controller. 30 to 120 FPS or uncapped, at native (720p), 2x or 3x (4K). |
 | Windows, Vulkan | Runs with the same settings; not yet played through by hand. |
 | Linux, Vulkan | Upstream's build plays. The fork's patches have not been built or run there. |
-| PS5 (jailbroken) | Upstream's build plays at a steady 30 FPS. The fork's patches have not been built or run on a console. |
 
-Everything the fork adds was built and measured on Windows only, on an NVIDIA RTX 5080 and a Ryzen 7 9800X3D (and on the Ryzen's integrated Radeon). It has not been tried on a discrete AMD card, Intel graphics, Linux or the PS5. If you try it on other hardware, please tell us in the [fork's issues](https://github.com/RenanQueiroz/mcla-recomp/issues), whether it works or not. What was tested and the frame times: [docs/status.md](docs/status.md).
+Everything the fork adds was built and measured on Windows only, on an NVIDIA RTX 5080 and a Ryzen 7 9800X3D (and on the Ryzen's integrated Radeon). It has not been tried on a discrete AMD card, Intel graphics or Linux. If you try it on other hardware, please tell us in the [fork's issues](https://github.com/RenanQueiroz/mcla-recomp/issues), whether it works or not. What was tested and the frame times: [docs/status.md](docs/status.md).
 
 ## Windows
 
@@ -119,13 +118,9 @@ cd mcla-recomp
 
 Upstream's build plays; the fork's SDK patches have not been built or run on Linux. Steps: [docs/building.md](docs/building.md#linux).
 
-### PS5
-
-Upstream's build plays on a jailbroken PS5; the fork's patches have not been built or run on a console. Steps: [docs/building.md](docs/building.md#ps5).
-
 ## Known issues
 
-- The fork has not been tried on discrete AMD cards, Vega-based Ryzen graphics, Intel graphics, Linux or the PS5.
+- The fork has not been tried on discrete AMD cards, Vega-based Ryzen graphics, Intel graphics or Linux.
 - On a first run, in new places, or after a driver update, objects can be missing for a moment while their shaders compile. The launcher's shader preparation covers most of it.
 - Fine dots may remain at the edges of palm leaves against the sky and in some soft shadows.
 
@@ -152,4 +147,14 @@ What was taken from each: [docs/fork-changes.md](docs/fork-changes.md#credits-in
 
 ## Licence
 
-GPL-3.0-or-later; see [`LICENSE`](LICENSE). The parts ported from MIT-licensed projects are listed under Credits, and their licence notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The launcher's icon is the fork's own drawing, made with Windows' Yu Gothic font. *Midnight Club* is a trademark of Take-Two Interactive. This project is not affiliated with or endorsed by Rockstar Games or Take-Two.
+GPL-3.0-or-later; see [`LICENSE`](LICENSE). The parts ported from MIT-licensed projects are listed under Credits, and their licence notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The launcher's icon is the fork's own drawing, made with Windows' Yu Gothic font.
+
+## Legal
+
+This is an unofficial fan project. It is not affiliated with, sponsored by or endorsed by Rockstar Games, Take-Two Interactive or Microsoft. *Midnight Club*, Rockstar Games, Take-Two Interactive and Xbox are trademarks of their respective owners, and the names are only used here to say what the project works with.
+
+Nobody makes money from it. It's free, and it takes no donations or payments of any kind.
+
+None of the game's code, art, music or other files are in this repository or in its releases. The game is built on your own PC, from your own copy, and nothing here runs without one. Your finished build contains the game's code, so please don't pass it on. Please don't post pirated copies, or links to them, in the issues.
+
+If you own the rights to something here and see a problem, please [open an issue](https://github.com/RenanQueiroz/mcla-recomp/issues) and I'll look into it right away.
